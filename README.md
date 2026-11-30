@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.51.0**（`usb desc parse` 人读 BOS 与 MS OS 2.0 描述符；`probe connect` 给出 J-Link 占用排查）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.52.1**（探针歧义拒绝、内存读取截断提示、`flash read --json` 带数据、Kconfig 警告原文）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 

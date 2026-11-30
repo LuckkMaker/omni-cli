@@ -68,8 +68,8 @@ def reject_managed(args) -> str | None:
     return None
 
 
-def _warn_protocol(info: dict) -> None:
-    """后端协议比本 CLI 新时提示一次（不阻断，兼容窗口内仍可用）。"""
+def _warn_backend(service: str, info: dict) -> None:
+    """后端协议过新、版本过旧时各提示一次（都不阻断，兼容窗口内仍可用）。"""
     proto = info.get("protocol")
     if isinstance(proto, int) and proto > client.BACKEND_PROTOCOL:
         print(
@@ -77,6 +77,9 @@ def _warn_protocol(info: dict) -> None:
             "部分命令可能不可用；建议升级 OMNI CLI。",
             file=sys.stderr,
         )
+    hint = client.version_warning(service, info.get("version"))
+    if hint:
+        print(f"警告: {hint}", file=sys.stderr)
 
 
 def run_command(handler):
@@ -119,6 +122,9 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
     """
     if args.managed:
         proc, port = client.start_managed(args.timeout, service_name)
+        info = client.health_info(port)
+        if info is not None:
+            _warn_backend(service_name, info)
         return client.ApiClient(port, args.timeout), lambda: client.stop(proc.pid), []
 
     ports = []
@@ -130,7 +136,7 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
     for p in ports:
         info = client.health_info(p)
         if info is not None:
-            _warn_protocol(info)
+            _warn_backend(service_name, info)
             return client.ApiClient(p, args.timeout), None, []
         # 健康检查失败：区分“没进程”（连接被拒）与“进程僵死”（TCP 可连但 HTTP 超时）
         if client.port_open(p):

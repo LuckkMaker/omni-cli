@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.51.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.52.1+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,9 +23,10 @@ description: "用 omni CLI（omni-cli 0.51.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.51.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.52.1`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
+| 后端版本基线 | link `0.3.2` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
 | 后端接入 | 常驻 `omni backend start [link\|bus]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
 | Python | 3.11（技能脚本只用标准库，`python` 在 PATH 即可） |
 | 探针 | SEGGER J-Link Compact PLUS（UID `852001270`）；Geehy CMSIS-DAP（DAPLink，`VID_314B&PID_0101`） |
@@ -36,7 +37,7 @@ description: "用 omni CLI（omni-cli 0.51.0+）在真实硬件上联调：经�
 
 ```powershell
 omni --version
-omni backend status     # exit 0=运行中，1=未运行
+omni backend status     # exit 0=运行中，1=未运行；--json 每服务含 minVersion/outdated
 omni system info        # 后端/数据库/Python/pyOCD 版本
 omni probe list
 omni probe jlink-devices --search STM32F407    # 查 SEGGER 设备名
@@ -670,6 +671,7 @@ try { ... } finally {
 | `device info` 查不到型号 | 设备库型号为小写 | 用 `g32f463xc` 这类小写写法 |
 | Keil/Ozone 连不上探针 | 后端占着 J-Link | `omni backend stop` |
 | `probe connect` 报 `J-Link is already open` | pylink 的 PID 锁文件残留（`%TEMP%\.pylink-usb-<serial>.lck`），或 nrfutil-device / JLink.exe / Keil / Ozone 占着探针 | 0.51.0 起命令直接打印排查：删锁文件 → 查占用进程 → 拔插 USB → `omni backend stop link && omni backend start link` |
+| `backend status` 提示「低于本 CLI 验证的 0.3.x」 | 复用了 GUI/旧安装自带的后端 | 升级对应后端；不升级也能跑，命令会按缺失字段降级 |
 | 手工 `backend stop` 把 OMNI Link 桌面端的后端也停了 | `stop` 停的是当前记录的后端，不区分谁拉起 | 脚本只停自己启动的资源；手工执行前确认 GUI 没在用 |
 | `--managed` 下挂的临时 Pack 下一步就没了 | 命令结束即关停后端 | 多步操作先 `omni backend start` |
 | `omni config` 报“工程包含多个目标板” | 工程有多个 `boards/<target>` | 加 `-b/--board` |
@@ -738,7 +740,8 @@ python .agents\skills\omni-cli\scripts\omni_rtt_assert.py --seconds 5 --out .\rt
 python .agents\skills\omni-cli\scripts\omni_reg_watch.py --addr 0x40021014 --seconds 10 --interval-ms 500
 ```
 
-约定：`--uid` 省略时取第一个探针；`--keep-session`（smoke）/ `--keep-rtt`（rtt）保留现场；
+约定：`--uid` 省略时只用「唯一已连接」的探针，多个已连接会拒绝并列出候选（0.52.1 起）；
+`--keep-session`（smoke）/ `--keep-rtt`（rtt）保留现场；
 失败退出码非 0。只依赖标准库（Python 3.9+），`python` 在 PATH 即可；`omni` 不在 PATH 时可用
 环境变量 `OMNI_CLI` 指定路径。`omni_hw_smoke.py` 在 `verify` 之后会自动 `debug run`，
 因为校验结束会暂停目标（否则后续 RTT 采样拿不到新日志）。

@@ -93,6 +93,16 @@ Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
   `skills/omni-cli/scripts/omni_runner.py` 的适配说明。
 - 改完重新构建安装包前，先确认 `omni --version` 已经是新版本号。
 
+### 后端版本与 CLI 发版
+
+- 后端按服务独立发版（`link-vX.Y.Z` / `bus-vX.Y.Z`），与 CLI 版本解耦。后端内部修复、
+  性能优化等 **CLI 不消费**的改动不需要发 CLI 版本。
+- CLI 消费后端新增字段/路由时才发版：按 minor 升 CLI 版本，并在 `docs/changelog.md`
+  写明「配套后端 ≥ x.y.z」。
+- CLI 必须兼容旧后端：字段缺失时降级并在 stderr 提示，不能因为版本偏低直接报错。
+- `omni_cli/client.py` 的 `BACKEND_MIN_VERSION` 是本 CLI 验证过的后端基线；调整基线时
+  同步 `README.md`、`skills/omni-cli/SKILL.md` 与 changelog。
+
 ## 项目速览
 
 - `omni_cli/` 是包；每个命令组一个模块（`omni_cli/commands/*.py`，导出 `add_parser(sub)`）。

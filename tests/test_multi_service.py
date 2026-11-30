@@ -24,7 +24,8 @@ sys.path.insert(0, PY_DIR)
 
 from types import SimpleNamespace  # noqa: E402
 
-from omni_cli import autoinstall, runtime, settings  # noqa: E402
+from omni_cli import autoinstall, client, runtime, settings  # noqa: E402
+from omni_cli.commands import backend as backend_cmd  # noqa: E402
 
 failures: list[str] = []
 
@@ -244,6 +245,31 @@ def test_autoinstall_registry() -> None:
     autoinstall._registry_homes_cache.clear()
 
 
+# ── 7. 后端版本基线 ────────────────────────────────────────────
+def test_backend_version_baseline() -> None:
+    print("[7] 后端版本基线")
+    check("bus 0.2.0 低于基线", client.backend_outdated("bus", "0.2.0"))
+    check("bus 0.3.0 达标", not client.backend_outdated("bus", "0.3.0"))
+    check("link 0.3.1 低于基线", client.backend_outdated("link", "0.3.1"))
+    check("link 0.3.2 达标", not client.backend_outdated("link", "0.3.2"))
+    check("缺版本不判定", not client.backend_outdated("link", None))
+    check("无法解析不判定", not client.backend_outdated("link", "dev"))
+
+    hint = client.version_warning("bus", "0.2.0")
+    check("低版本提示含服务与基线",
+          bool(hint) and "OMNI Bus" in hint and "0.3.0" in hint, hint or "")
+    check("达标无提示", client.version_warning("bus", "0.3.0") is None)
+
+    state = {
+        "service": "bus", "running": True, "hung": False, "pid": 1, "port": 9004,
+        "protocol": 1, "version": "0.2.0", "minVersion": "0.3.0", "outdated": True,
+    }
+    line = backend_cmd._format_state(state)
+    check("status 行内提示低版本", "低于" in line and "0.2.0" in line, line)
+    state["outdated"] = False
+    check("达标不附加提示", "低于" not in backend_cmd._format_state(state))
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -258,6 +284,7 @@ def main() -> int:
         test_reject_managed()
         test_autoinstall_candidates()
         test_autoinstall_registry()
+        test_backend_version_baseline()
     except Exception:
         import traceback
         traceback.print_exc()

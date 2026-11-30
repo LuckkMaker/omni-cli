@@ -24,5 +24,9 @@ CLI 侧与协议相关的实现：
 | `omni_cli/autoinstall.py` | 已安装 GUI 的后端目录自动探测 |
 | `omni_cli/runtime.py` | 命令组 → 服务映射、`--service` 覆盖、`--managed` 限制 |
 
+CLI 侧的版本基线（`BACKEND_MIN_VERSION`）：link `0.3.2` / bus `0.3.0`。低于基线只在
+stderr 提示并继续执行，具体字段差异由各命令按缺失字段降级；`protocol` 仍只负责
+破坏性语义变更。
+
 修改协议（新增字段/路由、调整语义）时：先改后端仓库的 `docs/protocol.md` 与
 `PROTOCOL_VERSION`，再同步 CLI 的 `BACKEND_PROTOCOL`。

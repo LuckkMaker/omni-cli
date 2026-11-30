@@ -17,7 +17,7 @@ from ..client import ApiClient
 from ..formatting import render_table
 from ..options import common_parser
 from ..runtime import finish, run_command
-from ..util import parse_int, require_uid
+from ..util import bounded_int, parse_int, require_uid
 
 
 def add_parser(sub):
@@ -143,7 +143,8 @@ def add_parser(sub):
     ss = sm.add_parser("read", parents=[common_parser()], help="读取内存并 hex dump")
     _uid(ss)
     ss.add_argument("--addr", required=True, help="起始地址（hex 或符号表达式，如 0x20000000 / &counter）")
-    ss.add_argument("--size", type=int, default=64, help="读取字节数（1-1024，默认 64）")
+    ss.add_argument("--size", type=bounded_int(1024, label="读取字节数"), default=64,
+                    help="读取字节数（1-1024，默认 64）")
     ss.add_argument("--block", action=argparse.BooleanOptionalAction, default=True,
                     help="阻塞读：等探针空闲再读（默认开）。RTT 抓取会占探针锁，"
                          "关掉后用非侵入读取，被占用时跳过并报错")
@@ -523,6 +524,14 @@ def _mem_read(c: ApiClient, args):
         return 1
     data = c.post(f"/api/probes/{uid}/zone/memory/read",
                   {"address": addr, "length": args.size, "block": bool(args.block)})
+    # 后端单次最多回 1024 字节；以前超了会静默截断，调用方按请求长度解析就错位了
+    returned = len((data.get("data_hex") or "")) // 2
+    if (not data.get("skipped")) and returned and (returned < args.size):
+        data["truncated"] = True
+        data["requested_size"] = args.size
+        if not (args.json_ or args.quiet):
+            print(f"警告: 只返回 {returned}/{args.size} 字节（单次上限 1024），"
+                  "请分段读取", file=sys.stderr)
     if data.get("skipped"):
         # 非侵入读取用 try-acquire 拿探针锁：RTT 抓取或其他调试操作占用时直接跳过。
         # 对脚本来说这就是一次失败的读取，不能当成功返回空数据。

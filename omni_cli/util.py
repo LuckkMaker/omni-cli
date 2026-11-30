@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sys
 
 
 def parse_int(value) -> int | None:
@@ -78,6 +79,27 @@ def resolve_pack_paths(values) -> list[str]:
     return result
 
 
+def bounded_int(maximum: int, minimum: int = 1, label: str = "数值"):
+    """argparse type 工厂：把超范围的值变成明确的用法错误，而不是静默截断。
+
+    实机报告 2026-11-30：`debug mem read --size 1350` 能通过解析，后端只回 1024 字节，
+    CLI 也不提示，调用方按 1350 解析就错位了。
+    """
+
+    def _convert(text: str) -> int:
+        try:
+            value = int(text, 0)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{label}必须是整数，收到 {text!r}")
+        if not (minimum <= value <= maximum):
+            raise argparse.ArgumentTypeError(
+                f"{label}必须在 {minimum}-{maximum} 之间，收到 {value}"
+            )
+        return value
+
+    return _convert
+
+
 def confirm(prompt: str) -> bool:
     """交互确认；非交互/EOF 视为取消。"""
     try:
@@ -87,10 +109,13 @@ def confirm(prompt: str) -> bool:
 
 
 def resolve_uid(c, args) -> str | None:
-    """显式 --uid 优先；否则优先取第一个「已连接」探针，均未连接时回退第一个。
+    """显式 --uid 优先；否则只在「唯一已连接」的探针上自动选择。
 
-    多探针场景不能盲取 probes[0]：机器上可能同时挂着已连接的 J-Link 和未连接的
-    CMSIS-DAP，取到后者会让所有依赖探针的命令误报「Probe not connected」。
+    多探针场景不能盲取 probes[0]，也不能在多个已连接探针里按列表顺序挑：
+    机器上同时挂着连了 F407 的 J-Link 和连了另一块板的 CMSIS-DAP 时，静默挑第一个
+    会让 `flash`/`debug`/`rtt` 全部作用到错的目标上，报错还是误导性的
+    「Probe not connected」（实机报告 2026-11-30）。多个探针同时连接时直接拒绝，
+    让用户用 --uid 指名。
 
     注意：后端通信错误（ApiError）必须向上抛，由 cli.main 统一给出「后端无响应 /
     未启动」的提示；吞掉它会变成误导性的「缺少探针 uid」（实机报告 P1-3）。
@@ -100,18 +125,34 @@ def resolve_uid(c, args) -> str | None:
     probes = c.get("/api/probes").get("probes", [])
     if not probes:
         return None
-    for p in probes:
-        if p.get("state") == "connected":
-            return p["uid"]
+
+    connected = [p for p in probes if p.get("state") == "connected"]
+    if len(connected) > 1:
+        lines = [
+            "有多个探针已连接，请用 --uid 指定要操作的那一个：",
+        ]
+        for p in connected:
+            lines.append(
+                f"  --uid {p.get('uid')}  {p.get('vendor', '')} "
+                f"{p.get('product', '')}".rstrip()
+            )
+        if getattr(args, "uid", None) is None:
+            lines.append("（`omni probe list` 可查看完整列表；未连接的探针不会参与自动选择）")
+        args._uid_reason = "\n".join(lines)
+        return None
+
+    if connected:
+        return connected[0]["uid"]
     return probes[0]["uid"]
 
 
 def _err(msg: str) -> None:
-    print(f"错误: {msg}")
+    print(f"错误: {msg}", file=sys.stderr)
 
 
 def require_uid(c, args) -> str | None:
     uid = resolve_uid(c, args)
     if not uid:
-        _err("缺少探针 uid：请用 --uid 指定，或确保至少有一个探针已连接")
+        _err(getattr(args, "_uid_reason", None)
+             or "缺少探针 uid：请用 --uid 指定，或确保至少有一个探针已连接")
     return uid

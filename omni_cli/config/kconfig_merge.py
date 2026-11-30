@@ -147,12 +147,21 @@ def merge_config(
 
         if kconf.warnings:
             error_out = not forced_input_configs
+            shown = []
             for warning in kconf.warnings:
                 print("\n" + warning, file=err)
+                shown.append(warning.strip())
                 if not error_out and not WARN_ONLY_RE.search(warning):
                     error_out = True
             if error_out:
-                raise KconfigMergeError("Aborting due to Kconfig warnings")
+                # 把警告原文带进异常：只报 "Aborting due to Kconfig warnings" 时，
+                # 调用方（omni build 的 CMake 报错）看不到到底哪个符号错了，
+                # 实机只能靠猜（2026-11-30：board.conf 引用了未定义的符号）。
+                head = shown[:5]
+                more = "" if len(shown) <= 5 else f"\n... 还有 {len(shown) - 5} 条"
+                raise KconfigMergeError(
+                    "Kconfig 警告导致中止：\n" + "\n".join(head) + more
+                )
 
         log(kconf.write_config(config_out))
         log(kconf.write_autoconf(header_out))

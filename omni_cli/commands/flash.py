@@ -242,8 +242,20 @@ def _read(c: ApiClient, args):
     if not args.json_:
         _note_rtt_stopped(data)
     if args.json_:
-        # 不打印 base64 全文，避免污染 json 输出长度
-        summary = {k: v for k, v in data.items() if k not in ("base64_data",)}
+        summary = {k: v for k, v in data.items() if k != "base64_data"}
+        raw = data.get("base64_data")
+        if raw and not args.out:
+            # 没落盘时必须把数据带回来，否则 --json 只给出字节数，等于读不到内容。
+            # 大块读（> 6 KiB）仍省略，避免一次 JSON 几 MB。
+            if len(raw) <= 8192:
+                summary["base64_data"] = raw
+                summary["data_encoding"] = "base64"
+            else:
+                summary["data_omitted"] = True
+                summary["data_hint"] = "数据超过 6 KiB，请用 --out 落盘后再读文件"
+        elif raw:
+            summary["data_omitted"] = True
+            summary["data_hint"] = f"数据已写入 {data.get('output_path')}；需要 JSON 内联就去掉 --out"
         finish(args, summary, "")
         return 0
     ok = data.get("success")

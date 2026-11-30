@@ -3,6 +3,27 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.52.1（2026-11-30）
+
+- **多个探针已连接时不再静默挑一个**：`resolve_uid` 以前取「列表里第一个已连接」的探针，
+  同时挂着 J-Link 和 ST-Link 时 `flash` / `debug` / `rtt` 会打到错的目标上，报错还是误导性的
+  `Not connected`。现在只有一个已连接探针时自动选它，多个时直接拒绝并列出 `--uid` 候选。
+- `debug mem read --size` 超出 1-1024 时给出用法错误，而不是把值传下去让后端静默截断；
+  请求未被满足时 JSON 增加 `truncated` / `requested_size`，人读模式打 `警告:`。
+- `flash read --json` 在没给 `--out` 时把 `base64_data` 带回（≤ 6 KiB），给了 `--out` 时
+  标记 `data_omitted` 并提示数据落在哪个文件——以前 `--json` 永远只有字节数，等于读不到内容。
+- `config generate` 的 Kconfig 警告不再只报 `Aborting due to Kconfig warnings`：警告原文
+  （文件:行 + 符号名）进 `error` 字段，`omni build` 的 CMake 报错里能直接看到哪个符号写错了。
+
+## 0.52.0（2026-11-30）
+
+- 新增后端版本基线检查：`link` 0.3.2、`bus` 0.3.0 是本 CLI 验证的版本。低于基线时
+  `omni backend status` / `list` 在状态行标注「低于本 CLI 验证的 x.y.z」，命令连接
+  后端时在 stderr 提示一次；**不阻断**，命令仍按缺失字段降级。
+- `backend status` / `list --json` 的每个服务新增 `minVersion` 与 `outdated`。
+- 版本规则明确：后端内部改动（CLI 不消费）不发 CLI 版；CLI 消费后端新字段/路由才
+  发版，并在 changelog 标注「配套后端 ≥ x.y.z」。
+
 ## 0.51.0（2026-11-26）
 
 - `usb desc parse` 的人读输出补齐 BOS 与 MS OS 2.0：BOS 打印总长与能力列表，平台能力解出

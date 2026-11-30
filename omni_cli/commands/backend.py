@@ -9,6 +9,7 @@
 - ``omni backend list``：列出所有已知服务的运行状态（等价于 status 的横向视图）。
 """
 
+import sys
 import time
 
 from .. import __version__ as CLI_VERSION
@@ -64,6 +65,13 @@ def _ports_for(name: str, args) -> list[int]:
     return ports
 
 
+def _warn_version(name: str, port: int) -> None:
+    """启动/复用后端后，版本低于 CLI 验证基线时提示一次（不阻断）。"""
+    hint = bclient.version_warning(name, (bclient.health_info(port) or {}).get("version"))
+    if hint:
+        print(f"警告: {hint}", file=sys.stderr)
+
+
 def _start(args):
     problem = _reject_managed(args)
     if problem:
@@ -76,11 +84,13 @@ def _start(args):
         if p and bclient.reachable(p):
             finish(args, {"running": True, "reused": True, "service": name, "port": p},
                    f"后端（{name}）已在运行: 端口={p}（复用现有后端，未重复启动）")
+            _warn_version(name, p)
             return 0
 
     info = bclient.start_persistent(args.timeout, name)
     human = f"后端（{name}）已启动: pid={info['pid']} 端口={info['port']}"
     finish(args, {"running": True, "service": name, "pid": info["pid"], "port": info["port"]}, human)
+    _warn_version(name, info["port"])
     return 0
 
 
@@ -201,6 +211,8 @@ def _probe(name: str, args, with_backend_port: bool = True) -> dict:
         "port": port,
         "protocol": health.get("protocol"),
         "version": health.get("version"),
+        "minVersion": bclient.BACKEND_MIN_VERSION.get(name),
+        "outdated": bclient.backend_outdated(name, health.get("version")),
     }
 
 
@@ -255,7 +267,9 @@ def _format_state(info: dict) -> str:
         pid_txt = f"  pid={info['pid']}" if info["pid"] else ""
         proto_txt = f"  协议={info['protocol']}" if info["protocol"] else ""
         ver_txt = f"  版本={info['version']}" if info["version"] else ""
-        return f"运行中  {name}  端口={info['port']}{pid_txt}{proto_txt}{ver_txt}"
+        stale_txt = (f"  低于本 CLI 验证的 {info['minVersion']}，部分命令会降级"
+                     if info.get("outdated") else "")
+        return f"运行中  {name}  端口={info['port']}{pid_txt}{proto_txt}{ver_txt}{stale_txt}"
     return f"未运行  {name}（可用 `omni backend start {name}` 启动）"
 
 

@@ -123,6 +123,50 @@ def reachable(port: int, timeout: float = 1.5) -> bool:
 # 高于本值说明后端更新（新增了命令/字段），仍可工作，但提示升级 CLI。
 BACKEND_PROTOCOL = 1
 
+# 各服务后端的最低验证版本。后端按服务独立发版（link-vX.Y.Z / bus-vX.Y.Z），
+# 与 CLI 版本解耦；低于基线不阻断，命令按缺失字段降级，并提示升级后端。
+BACKEND_MIN_VERSION = {
+    settings.SERVICE_LINK: "0.3.2",
+    settings.SERVICE_BUS: "0.3.0",
+}
+
+# 提示文案里的服务显示名。
+BACKEND_LABELS = {
+    settings.SERVICE_LINK: "OMNI Link",
+    settings.SERVICE_BUS: "OMNI Bus",
+}
+
+
+def _version_tuple(text) -> tuple[int, ...]:
+    """把 ``0.3.2`` 解析成可比较的元组；无法解析返回空元组。"""
+    parts: list[int] = []
+    for piece in str(text or "").split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    if not parts:
+        return ()
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def backend_outdated(service: str, version) -> bool:
+    """后端版本是否低于本 CLI 的验证基线（缺版本或无法解析时按不旧处理）。"""
+    current = _version_tuple(version)
+    baseline = _version_tuple(BACKEND_MIN_VERSION.get(service))
+    return bool(current and baseline and current < baseline)
+
+
+def version_warning(service: str, version) -> str | None:
+    """低于基线时的提示文案；达标或无法判断时返回 None。"""
+    if not backend_outdated(service, version):
+        return None
+    label = BACKEND_LABELS.get(service, service)
+    return (
+        f"后端（{label}）版本 {version} 低于本 CLI 验证的 {BACKEND_MIN_VERSION[service]}，"
+        f"部分命令会降级或缺少字段；建议升级 {label} 后端。"
+    )
+
 
 def health_info(port: int, timeout: float = 1.5) -> dict | None:
     """返回 /api/health 的完整响应；不可达或非 JSON 时返回 None。
