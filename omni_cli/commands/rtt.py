@@ -30,6 +30,8 @@ def add_parser(sub):
     s.add_argument("--size", type=parse_int, help="搜索范围大小")
     s.add_argument("--up-channel", type=int, default=0, help="监听的 up channel（默认 0）")
     s.add_argument("--down-channel", type=int, default=0, help="发送的 down channel（默认 0）")
+    s.add_argument("--reset", action="store_true",
+                   help="启动后复位并运行目标（抓启动日志用，省掉先 rtt start 再 debug reset）")
     # 后端 RTT_START_TIMEOUT=30s：CLI 的 HTTP 超时必须比它长，否则会把后端仍在
     # 正常扫描的启动误判成 "timed out"（随后日志里又出现"已启动"）。
     # set_defaults 优先于 common_parser 的 --timeout=30 默认值，用户显式传入仍生效。
@@ -122,6 +124,10 @@ def _start(c: ApiClient, args):
         "down_channel": args.down_channel,
     }
     data = c.post(f"/api/probes/{uid}/rtt/start", payload)
+    if getattr(args, "reset", False) and data.get("success"):
+        # 先挂 RTT 再复位：否则固件在 RTT 就绪前就把启动日志打完，环形缓冲里只剩尾巴
+        reset = c.post(f"/api/probes/{uid}/zone/debug/reset", {"mode": "run"})
+        data["reset"] = reset
     finish(args, data, _render_start(data))
     return 0 if data.get("success") else 1
 

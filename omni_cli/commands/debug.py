@@ -562,6 +562,9 @@ def _mem_resolve(c: ApiClient, args):
     if not uid:
         return 1
     data = c.get(f"/api/probes/{uid}/zone/memory/resolve?expr={urllib.parse.quote(args.expr)}")
+    # 后端对没有 DWARF 大小的符号会省略 size；归一成 null，脚本不用两种分支
+    data.setdefault("size", None)
+    data.setdefault("type", None)
     addr = data.get("address")
     if addr is None:
         finish(args, data, f"解析失败: {data.get('error', '未知错误')}")

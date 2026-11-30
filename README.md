@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.52.1**（探针歧义拒绝、内存读取截断提示、`flash read --json` 带数据、Kconfig 警告原文）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.53.0**（后端重启识别、pyOCD 目标名提示、`rtt start --reset`）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 

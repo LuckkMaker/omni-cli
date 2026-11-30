@@ -3,6 +3,19 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.53.0（2026-11-30）
+
+- **烧录期间识别「后端被重启」**：`flash program` / `flash erase` 失败时比对操作前后的后端
+  pid，变了就明确提示「这次的擦除/编程/校验结果不可信（典型是桌面前端在重启后端）」，JSON
+  增加 `backend_restarted` / `backend_pid_before` / `backend_pid_after`。以前这种失败会伪装成
+  `Verify failed`，看起来像芯片写保护。
+- `probe connect` 遇到 pyOCD 不认识的目标名时给出可操作提示：`-t` 要的是 pyOCD target 名，
+  并对本仓库的板给出对应名字（如 `stm32g474re` → `stm32g474retx`，附 `pyocd pack install` 命令）。
+- 新增 `rtt start --reset`：挂上 RTT 后复位并运行目标，一次到位抓启动日志，省掉
+  「先 `rtt start` 再 `debug reset`」那套手法。
+- `debug mem resolve --json` 的 `size` / `type` 字段缺失时补 `null`，脚本不必写两种分支。
+- 修正 `tests/test_boards_cli.py` 的过期期望（仓库已有 7 块板，含 `stm32g474re_vendor`）。
+
 ## 0.52.1（2026-11-30）
 
 - **多个探针已连接时不再静默挑一个**：`resolve_uid` 以前取「列表里第一个已连接」的探针，

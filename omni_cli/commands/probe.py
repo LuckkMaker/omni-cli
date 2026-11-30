@@ -10,6 +10,15 @@ from ..runtime import finish, run_command
 from ..util import parse_frequency, resolve_pack_paths
 
 
+# 板名/型号简写 -> pyOCD target 名。只列本仓库实际支持、且名字容易写错的。
+_PYOCD_TARGET_ALIASES = {
+    "stm32g474re": "stm32g474retx",
+    "stm32g431rb": "stm32g431rbtx",
+    "stm32g491re": "stm32g491retx",
+    "stm32f103cb": "stm32f103cb",
+    "stm32f407ig": "stm32f407ig",
+}
+
 def add_parser(sub):
     p = sub.add_parser("probe", help="探针管理（列出/连接/断开/状态/目标）")
     ps = p.add_subparsers(dest="probe_sub", metavar="<sub>")
@@ -116,6 +125,18 @@ def _connect(c: ApiClient, args):
         data = c.post(f"/api/probes/{args.uid}/connect", payload)
     except ApiError as exc:
         message = str(exc)
+        if "not recognized" in message.lower():
+            print(f"错误: {message}")
+            print("提示: `-t` 要的是 pyOCD 的 target 名（通常带封装/容量后缀），"
+                  "不是板名或型号简写。")
+            alias = _PYOCD_TARGET_ALIASES.get(args.target.lower())
+            if alias:
+                print(f"  本仓库这块板对应 `-t {alias}`"
+                      + (f"（先 `pyocd pack install {alias.upper()}`）"
+                         if alias.startswith("stm32g") else ""))
+            print("  查本机可用 target: pyocd list --targets | findstr <前缀>")
+            print("  装新目标: pyocd pack find <型号> / pyocd pack install <型号>")
+            return 1
         if "already open" in message.lower():
             print(f"错误: {message}")
             print("提示: 先查 pylink 的 PID 锁文件，再查占用进程。按顺序排查：")

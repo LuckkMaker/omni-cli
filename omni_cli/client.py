@@ -182,6 +182,19 @@ def health_info(port: int, timeout: float = 1.5) -> dict | None:
     return info if info.get("status") == "ok" else None
 
 
+def backend_pid(port: int, timeout: float = 1.0) -> int | None:
+    """返回后端进程 pid；不可达或字段缺失时返回 None。
+
+    用于识别「操作期间后端被重启」：桌面端（OMNI Link）重启后端时，正在进行的
+    擦除/编程/校验会被丢弃，回读拿到旧数据，看起来像是烧录失败或芯片写保护。
+    """
+    info = health_info(port, timeout)
+    if not info:
+        return None
+    pid = info.get("pid")
+    return int(pid) if isinstance(pid, int) else None
+
+
 def port_open(port: int, timeout: float = 0.5) -> bool:
     """TCP 层探测端口是否有进程监听（不依赖后端 HTTP 响应）。
 

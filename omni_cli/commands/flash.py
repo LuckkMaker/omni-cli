@@ -4,6 +4,7 @@ import os
 import sys
 
 from ..client import ApiClient
+from ..client import backend_pid
 from ..formatting import render_table
 from ..options import common_parser
 from ..runtime import finish, run_command
@@ -129,8 +130,9 @@ def _program(c: ApiClient, args):
         "base_address": parse_int(args.base_address),
         "erase": args.erase,
     }
+    pid_before = backend_pid(c.port)
     data = c.post(f"/api/probes/{uid}/flash/program", payload)
-    _report_flash_result(args, "烧录", data)
+    _report_flash_result(args, "烧录", data, backend_port=c.port, pid_before=pid_before)
     return 1 if not data.get("success") else 0
 
 
@@ -143,8 +145,10 @@ def _erase(c: ApiClient, args):
         "address": parse_int(args.addr) or 0,
         "size": parse_int(args.size) or 0,
     }
+    pid_before = backend_pid(c.port)
     data = c.post(f"/api/probes/{uid}/flash/erase", payload)
-    _report_flash_result(args, "擦除", data, bytes_key="bytes_erased")
+    _report_flash_result(args, "擦除", data, bytes_key="bytes_erased", backend_port=c.port,
+                         pid_before=pid_before)
     return 1 if not data.get("success") else 0
 
 
@@ -310,12 +314,21 @@ def _reset(c: ApiClient, args):
     return 0 if data.get("success") else 1
 
 
-def _report_flash_result(args, label: str, data: dict, bytes_key: str = "bytes_written"):
+def _report_flash_result(args, label: str, data: dict, bytes_key: str = "bytes_written",
+                         backend_port: int | None = None, pid_before: int | None = None):
     """统一输出 FlashResult（成功/失败/字节/耗时）。
 
     verify 用 ``bytes_verified``、erase 用 ``bytes_erased``；缺少该字段时只打印耗时，
     不再显示误导性的 ``0 字节``（P3-1）。
     """
+    restarted = False
+    if (not data.get("success")) and (backend_port is not None) and (pid_before is not None):
+        pid_after = backend_pid(backend_port)
+        if (pid_after is not None) and (pid_after != pid_before):
+            restarted = True
+            data["backend_restarted"] = True
+            data["backend_pid_before"] = pid_before
+            data["backend_pid_after"] = pid_after
     if args.json_:
         finish(args, data, "")
         return
@@ -323,7 +336,12 @@ def _report_flash_result(args, label: str, data: dict, bytes_key: str = "bytes_w
     if not data.get("success"):
         print(f"{label}失败: {data.get('error')}")
         message = str(data.get("error") or "")
-        if "not connected" in message.lower() or "未连接" in message:
+        if restarted:
+            print(f"提示：后端在{label}期间被重启过（pid {pid_before} → "
+                  f"{data.get('backend_pid_after')}），这次的擦除/编程/校验结果不可信"
+                  "（典型原因是桌面前端 OMNI Link 在重启后端）。"
+                  "关掉 GUI 后重试一次即可。")
+        elif "not connected" in message.lower() or "未连接" in message:
             print("提示：探针句柄可能已被其它工具（JLink.exe / Keil / Ozone）占用过，"
                   "后端记录的连接已失效：先 `omni probe disconnect <uid>`，"
                   "再 `omni probe connect <uid> -t <part>` 后重试。")
