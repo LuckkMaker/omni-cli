@@ -52,7 +52,8 @@ def add_parser(sub):
     s.set_defaults(func=run_command(_var_list))
     s = vs.add_parser("add", parents=[common_parser()], help="添加监视变量（符号或地址）")
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
-    s.add_argument("--symbol", help="按 ELF 符号名添加（与 --name/--address/--type 互斥）")
+    s.add_argument("--symbol", nargs="+",
+                   help="按 ELF 符号名添加，可一次给多个（与 --name/--address/--type 互斥）")
     s.add_argument("--name", help="变量名（手工地址模式必填）")
     s.add_argument("--address", help="变量地址（hex/dec；手工地址模式必填）")
     s.add_argument("--type", choices=_TYPE_CHOICES, help="数据类型（手工地址模式必填）")
@@ -73,7 +74,8 @@ def add_parser(sub):
 
     s = ps.add_parser("start", parents=[common_parser()], help="启动采样")
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
-    s.add_argument("--rate", type=float, default=1000.0, help="采样率 Hz（默认 1000）")
+    s.add_argument("--rate", type=float, default=1000.0,
+                   help="采样率 Hz（默认 1000）；高于变量刷新率时同一值会重复出现")
     s.add_argument("--max-points", type=int, default=300000, help="最大采样点数")
     s.add_argument("--transport", default="swd", choices=["swd", "rtt"],
                    help="采样通道（默认 swd）")
@@ -104,6 +106,8 @@ def add_parser(sub):
     s.add_argument("--limit", type=int, default=200,
                    help="最多显示样本数（默认 200；0=全部）")
     s.add_argument("--max-points", type=int, help="全览降采样上限")
+    s.add_argument("--by-name", action="store_true",
+                   help="--json 时把 values 的键从变量 id 换成变量名")
     s.add_argument("--follow", action="store_true", help="持续跟踪新样本（Ctrl+C 结束）")
     s.add_argument("--interval", type=float, default=0.2, help="follow 轮询间隔（秒）")
     s.add_argument("--duration", type=float, default=0, help="follow 持续秒数（0=一直）")
@@ -238,13 +242,30 @@ def _var_add(c: ApiClient, args):
         if args.name or args.address or args.type:
             print("错误: --symbol 与 --name/--address/--type 互斥")
             return 2
-        try:
-            payload = _payload_from_symbol(c, uid, args)
-        except ValueError as e:
-            print(f"错误: {e}")
-            return 1
-        if payload is None:
-            return 1
+        # 一次给多个符号：省掉每条命令一次进程启动 + 后端往返（监控 5 个量曾经要 5 次）
+        symbols = args.symbol if isinstance(args.symbol, (list, tuple)) else [args.symbol]
+        rc = 0
+        added = []
+        for symbol in symbols:
+            try:
+                payload = _payload_from_symbol(c, uid, args, symbol)
+            except ValueError as e:
+                print(f"错误: {e}")
+                rc = 1
+                continue
+            if payload is None:
+                rc = 1
+                continue
+            data = c.post(f"/api/probes/{uid}/monitor/variables", payload)
+            if args.json_:
+                added.append(data)
+                continue
+            var = data.get("variable") or data
+            print(f"已添加变量: {var.get('name', payload['name'])}"
+                  f"  id={var.get('id', '')}  @{_hex(var.get('address', payload['address']))}")
+        if args.json_:
+            finish(args, added[0] if len(added) == 1 else added, "")
+        return rc
     else:
         if not (args.name and args.address and args.type):
             print("错误: 需提供 --symbol，或同时提供 --name/--address/--type")
@@ -273,8 +294,8 @@ def _var_add(c: ApiClient, args):
     return 0
 
 
-def _payload_from_symbol(c: ApiClient, uid: str, args) -> dict | None:
-    name = args.symbol
+def _payload_from_symbol(c: ApiClient, uid: str, args, symbol: str) -> dict | None:
+    name = symbol
     query = urllib.parse.urlencode({"filter": name, "type": "all", "page": 1, "page_size": 200})
     data = c.get(f"/api/probes/{uid}/monitor/symbols?{query}")
     symbols = data.get("symbols") or []
@@ -447,6 +468,8 @@ def _read(c: ApiClient, args):
         print(f"错误: {data.get('error', '读取失败')}")
         return 1
     if args.json_:
+        if getattr(args, "by_name", False):
+            data = _values_by_name(data)
         finish(args, data, "")
         return 0
     segments = data.get("segments") or []
@@ -512,6 +535,22 @@ def _follow(c: ApiClient, uid: str, args):
     except KeyboardInterrupt:
         # follow 是无限流，Ctrl+C 是正常结束方式
         return 0
+
+
+def _values_by_name(data: dict) -> dict:
+    """把 samples[].values 的键从变量 id 换成变量名（--by-name）。
+
+    后端记录里 values 用 id 作键，名字在 segments[].vars 里；脚本想直接按名字取
+    就得自己建映射（`monitor read --json` 的常见踩点）。这里做一次浅层拷贝再替换，
+    不改调用方的原始数据。
+    """
+    out = json.loads(json.dumps(data))
+    for seg in out.get("segments") or []:
+        id2name = {v.get("id"): v.get("name") for v in seg.get("vars") or []}
+        for sample in seg.get("samples") or []:
+            values = sample.get("values") or {}
+            sample["values"] = {id2name.get(k, k): v for k, v in values.items()}
+    return out
 
 
 def _print_segments(segments):

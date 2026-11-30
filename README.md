@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.53.0**（后端重启识别、pyOCD 目标名提示、`rtt start --reset`）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.54.0**（monitor 多符号添加、`read --by-name`）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 

@@ -306,7 +306,12 @@ def test_parser() -> None:
         "monitor", "var", "add", "--symbol", "g_counter", "--index", "2",
         "--remark", "x", "--refresh", "0.5",
     ])
-    check("var add 解析", args.symbol == "g_counter" and args.index == 2)
+    check("var add 解析", args.symbol == ["g_counter"] and args.index == 2)
+
+    args = parser.parse_args([
+        "monitor", "var", "add", "--symbol", "a", "b", "c",
+    ])
+    check("var add 多符号解析", args.symbol == ["a", "b", "c"])
 
     args = parser.parse_args(["monitor", "read", "--follow", "--duration", "3"])
     check("read follow 解析", args.follow and args.duration == 3)

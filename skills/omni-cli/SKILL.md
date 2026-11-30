@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.53.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.54.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.53.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.53.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.54.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
 | 后端版本基线 | link `0.3.2` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -577,10 +577,11 @@ Commander 能做的事更多，但有几条硬规则（都是实测踩出来的�
 ```powershell
 omni monitor elf load .\Objects\stm32f407\omni.axf
 omni monitor symbols --filter counter --type object
-omni monitor var add --symbol g_counter
+omni monitor var add --symbol g_counter g_buf          # 一次可加多个（数组仍要单独加）
 omni monitor var add --symbol g_buf --index 3          # 数组必须给索引
 omni monitor start --rate 1000 --transport swd
 omni monitor read --limit 20 --json
+omni monitor read --json --by-name                     # values 的键用变量名而不是 id
 omni monitor read --follow --duration 5                # 只跟新样本，不重复回放
 omni monitor export .\monitor.csv --mode recent --recent 10 --force   # 最近 10 秒
 omni monitor stop
@@ -590,6 +591,8 @@ omni monitor device run|halt|reset|state
 - `var add --symbol` 精确匹配符号；数组缺 `--index` 或索引越界会直接拒绝。
 - `start` 会先 `resume` 兜底（connect/Flash 操作可能把内核留在 halt，否则变量值冻结）；也可显式 `monitor device run`。
 - `read` 默认只显示 200 个样本（`--limit 0` 全部）；`--follow` 默认从最新样本之后开始，回放历史需显式 `--start-ms 0`。
+- **采样率高于变量刷新率时同一值会重复出现**（例如固件每 500 ms 更新一次，`--rate 1000` 就会看到成片的相同值）：这不是卡住，想看细变化要缩小固件的刷新周期，而不是提高 `--rate`。
+- `--json` 的 `samples[].values` 后端用变量 id 作键；`--by-name` 会换成变量名（`--follow` 本来就是名字）。
 - 采样数据落盘，`read/export` 可跨会话读取；读取前后端会 flush 当前文件，采样中也能看到最新样本。
 
 ### 8. 临时挂包与设备库

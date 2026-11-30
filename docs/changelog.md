@@ -3,6 +3,14 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.54.0（2026-11-30）
+
+- `monitor var add --symbol` 支持一次给多个符号（`--symbol a b c`）：监控 5 个变量不再需要
+  5 次进程启动 + 5 次后端往返。`--json` 单个符号仍返回对象，多个返回数组。
+- `monitor read --by-name`：`--json` 时把 `samples[].values` 的键从变量 id 换成变量名。
+  后端记录用 id 作键，脚本过去得自己按 `segments[].vars` 建映射。
+- `monitor start --rate` 的帮助补充：采样率高于变量刷新率时同一值会重复出现（不是卡住）。
+
 ## 0.53.0（2026-11-30）
 
 - **烧录期间识别「后端被重启」**：`flash program` / `flash erase` 失败时比对操作前后的后端
