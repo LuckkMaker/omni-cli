@@ -962,7 +962,8 @@ REST 与 CLI 都从这份缓存增量读取，因此：
   `next_seq` 可以继续作为 `--since` 游标；只有**后端重启**后 seq 才从 1 开始，此时旧游标
   会触发 `session_reset: true`，CLI 打警告并从当前最旧数据重读；
 - `--json` 返回 `{seq, channel, data(base64), text, cursor, truncated, lost, session_reset, oldest_seq, next_seq, dropped_bytes}`，
-  可直接用于 CI 断言；`--follow --json` 输出逐行 JSON（JSONL）。
+  可直接用于 CI 断言；**`--json` 始终逐行输出 JSON（JSONL）**——一次性读也只有一行，
+  与 `--follow --json` 完全同构，脚本可以统一按行解析。
 - **`--json` 模式下 stdout 始终是纯 JSON/JSONL**：`session_reset` / `lost` 等警告放在响应的
   `warning` 字段里（不会写 stderr，避免 `2>&1` 把中文警告混进 JSON）；人类可读模式才把警告
   写到 stderr。`--follow --json` 在“只有警告、暂无数据”时也会输出一行带 `warning` 的对象。

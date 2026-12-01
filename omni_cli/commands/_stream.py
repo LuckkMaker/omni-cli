@@ -15,7 +15,7 @@ CLI 只需记住上一次的 ``cursor`` 作为下一次的 ``since`` 即可连�
 - ``--encoding ENC``：按 ENC 增量解码显示（非法字节用替换符；多字节字符跨批
   由增量解码器拼接）
 - ``--hex``：经典十六进制转储（偏移 + 十六进制 + ASCII 三列）
-- ``--json``：结构化输出（follow 时逐批 JSONL），chunks 保留 base64 无损
+- ``--json``：JSONL（每批一行，一次性读也只有一行），chunks 保留 base64 无损
 - ``--out FILE``：原始字节追加落盘（与上述任一显示模式并存）
 """
 
@@ -161,8 +161,9 @@ def run_cursor_stream(args, fetch, *, subject: str, empty_hint: str,
                     if warnings:
                         payload["warning"] = "；".join(warnings)
                     if not args.quiet:
-                        # follow 模式输出 JSONL（每批一行），便于流式消费
-                        print(json.dumps(payload, ensure_ascii=False, indent=None if follow else 2))
+                        # 始终输出 JSONL（每批一行）：一次性读与 --follow 的格式必须一致，
+                        # 否则按行解析的脚本在一次性读上会静默丢数据
+                        print(json.dumps(payload, ensure_ascii=False, indent=None))
             elif raw and not args.quiet:
                 if args.hex:
                     print(hexdump(raw))

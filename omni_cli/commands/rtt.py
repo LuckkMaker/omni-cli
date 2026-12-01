@@ -52,7 +52,7 @@ def add_parser(sub):
         epilog="Examples:\n"
                "  omni rtt read --uid 852001270         # 读取当前已缓存日志\n"
                "  omni rtt read --follow --out rtt.log  # 持续跟踪并落盘\n"
-               "  omni rtt read --json                  # 输出可断言的 JSON（含 seq/text）",
+               "  omni rtt read --json                  # 每行一个 JSON（JSONL，含 seq/text）",
     )
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
     s.add_argument("--channel", type=int, help="只看指定 up channel（默认全部通道）")
