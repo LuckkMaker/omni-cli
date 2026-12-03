@@ -126,7 +126,7 @@ BACKEND_PROTOCOL = 1
 # 各服务后端的最低验证版本。后端按服务独立发版（link-vX.Y.Z / bus-vX.Y.Z），
 # 与 CLI 版本解耦；低于基线不阻断，命令按缺失字段降级，并提示升级后端。
 BACKEND_MIN_VERSION = {
-    settings.SERVICE_LINK: "0.3.2",
+    settings.SERVICE_LINK: "0.5.0",
     settings.SERVICE_BUS: "0.3.0",
 }
 

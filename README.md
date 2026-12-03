@@ -10,7 +10,7 @@
 OMNI CLI 的命令按依赖分三类（`omni -h` 里按 `Backend` / `Debug & Flash` /
 `Project Build` / `Serial / Network / USB` 分组显示）：
 
-- **调试/烧录类**：`backend` / `probe` / `target` / `flash` / `commander` / `debug` / `monitor` / `device` / `pack` / `rtt` / `system` / `file` / `tool`。
+- **调试/烧录类**：`backend` / `probe` / `target` / `flash` / `commander` / `debug` / `monitor` / `rtos` / `device` / `pack` / `rtt` / `system` / `file` / `tool`。
   它们是 link 后端的瘦客户端，通过 HTTP 复用 REST 接口，不复制后端业务逻辑。
   （例外：`file checksum` 纯本地计算，不需要后端。）
 - **总线工具类**：`serial` / `net` / `usb`。bus 后端的瘦客户端，命令组默认路由到
@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.54.0**（monitor 多符号添加、`read --by-name`）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.56.0**（`omni rtos` 增加栈剩余扫描与采样刷新）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -859,6 +859,42 @@ omni debug session save my-session --file cfg.json  # 保存会话配置
 >
 > ℹ️ `bp clear` 会清空目标上**全部**硬件断点，包括通过 `commander exec break` 直接设置的
 > 断点（二者共用 pyOCD 的断点管理器）。
+
+### `rtos` — RTOS 任务视图
+
+复用后端 `/api/probes/{uid}/zone/rtos`，通过 pyOCD 的 RTOS 插件读取目标上的任务/线程信息。
+读取前目标必须已暂停，且已通过 `omni debug elf load` 加载与固件一致的 ELF。
+
+| 子命令 | 说明 |
+| --- | --- |
+| `status` | 检测 RTOS 类型、目标是否暂停、调度器是否运行、任务数 |
+| `list` | 列出任务：名称 / 状态 / 优先级 / 当前 / 栈指针 / TCB；`--stack` 附加栈剩余 |
+| `show <task>` | 查看单个任务详情（含栈剩余）；可用 `--id 0x...` 按 TCB 地址匹配 |
+| `follow` | 按 `--interval-ms` 采样刷新（默认 500ms；`--count 0` 持续到 Ctrl+C） |
+
+```powershell
+omni debug elf load .\examples\rtos\freertos\Objects\stm32f407\omni.axf
+omni debug reset --mode run
+Start-Sleep -Seconds 1
+omni debug halt
+omni rtos status
+omni rtos list
+omni rtos list --stack
+omni rtos list --json
+omni rtos show LED
+omni rtos list --rtos freertos --filter uart --sort priority
+omni rtos follow --interval-ms 500 --stack --count 10
+```
+
+`state_kind` 把各插件的状态统一成 running / ready / blocked / suspended / terminated /
+handler / unknown，CLI 表格显示对应中文；`state` 与 `state_id` 保留插件原始值。
+`list --stack` 与 `show` 会从 FreeRTOS TCB 的 `pxStack` 向上扫描 0xA5 填充，返回
+`stack.free_bytes`（历史最小剩余栈，即高水位；`truncated` 表示扫描到上限）。其他 RTOS
+暂不支持，字段为 `null`。
+`--json` 下 `count` 是过滤后的数量，`total` 是过滤前总数；`follow --json` 输出 JSONL。
+
+首版自动检测 FreeRTOS / CMSIS-FreeRTOS / RTX5 / ThreadX / Zephyr / Argon；FreeRTOS 与
+CMSIS-FreeRTOS 共用同一插件。任务优先级保留 RTOS 原始数值语义，CLI 不做换算。
 
 ### `monitor` — 变量采样与导出
 

@@ -3,6 +3,30 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.56.0（2026-12-03）
+
+- `rtos list --stack` 与 `rtos show` 增加 FreeRTOS 任务栈剩余字节：从 TCB 的 `pxStack`
+  向上扫描 0xA5 填充，返回高水位剩余 `stack.free_bytes` / `truncated`；其他 RTOS 暂不支持，
+  字段为 `null`。
+- 新增 `omni rtos follow`：按 `--interval-ms`（默认 500）采样刷新任务视图，`--count`
+  控制采样次数；TTY 下原地刷新，管道/JSON 下逐段输出（`--json` 为 JSONL）。
+- 任务对象新增稳定字段 `state_kind`（running/ready/blocked/suspended/terminated/handler/
+  unknown），CLI 表格与详情显示中文状态，`state` / `state_id` 仍保留插件原始值。
+- `rtos list --json` 增加 `total`（过滤前总数）；`count` 改为过滤后数量。
+- 配套 link 后端 ≥ **0.5.0**：`/zone/rtos` 支持 `stack=1`，并返回 `state_kind`、
+  `stack_supported` 与每个任务的 `stack`。
+
+## 0.55.0（2026-12-03）
+
+- 新增 `omni rtos status|list|show`：读取目标上的 RTOS 任务/线程快照，展示任务名、状态、
+  优先级、当前任务、栈指针和 TCB 地址；顶层归入 `Debug & Flash` 分组。
+- 配套 link 后端 ≥ **0.4.0**：新增只读接口 `GET /api/probes/{uid}/zone/rtos`，复用 pyOCD
+  自带的 FreeRTOS / RTX5 / ThreadX / Zephyr / Argon 线程插件；首版覆盖 FreeRTOS、
+  CMSIS-FreeRTOS 与 RTX5。
+- 读取前要求目标已暂停且已加载 ELF；未暂停、未加载 ELF、未检测到 RTOS 时给出中文提示。
+  `--json` 输出结构化任务列表，供脚本和后续 GUI 复用。
+- Event Recorder 事件流与任务级调用栈留到后续版本。
+
 ## 0.54.1（2026-12-01）
 
 - **`rtt read --json` / `serial read --json` / 其它走共享流式读取的命令，输出统一为 JSONL**：

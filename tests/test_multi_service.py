@@ -130,7 +130,7 @@ def test_service_for() -> None:
     for group in ("serial", "net", "network", "modbus", "usb"):
         check(f"{group} → bus", runtime.service_for(_args(command=group)) == "bus",
               runtime.service_for(_args(command=group)))
-    for group in ("probe", "flash", "rtt", "monitor", "debug", "commander", "system"):
+    for group in ("probe", "flash", "rtt", "rtos", "monitor", "debug", "commander", "system"):
         check(f"{group} → link", runtime.service_for(_args(command=group)) == "link",
               runtime.service_for(_args(command=group)))
     check("--service 覆盖命令组映射",
@@ -250,8 +250,8 @@ def test_backend_version_baseline() -> None:
     print("[7] 后端版本基线")
     check("bus 0.2.0 低于基线", client.backend_outdated("bus", "0.2.0"))
     check("bus 0.3.0 达标", not client.backend_outdated("bus", "0.3.0"))
-    check("link 0.3.1 低于基线", client.backend_outdated("link", "0.3.1"))
-    check("link 0.3.2 达标", not client.backend_outdated("link", "0.3.2"))
+    check("link 0.4.9 低于基线", client.backend_outdated("link", "0.4.9"))
+    check("link 0.5.0 达标", not client.backend_outdated("link", "0.5.0"))
     check("缺版本不判定", not client.backend_outdated("link", None))
     check("无法解析不判定", not client.backend_outdated("link", "dev"))
 

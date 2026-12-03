@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.54.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.56.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,10 +23,10 @@ description: "用 omni CLI（omni-cli 0.54.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.54.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.56.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
-| 后端版本基线 | link `0.3.2` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
+| 后端版本基线 | link `0.5.0` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
 | 后端接入 | 常驻 `omni backend start [link\|bus]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
 | Python | 3.11（技能脚本只用标准库，`python` 在 PATH 即可） |
 | 探针 | SEGGER J-Link Compact PLUS（UID `852001270`）；Geehy CMSIS-DAP（DAPLink，`VID_314B&PID_0101`） |
@@ -121,6 +121,7 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 | Commander | `commander exec <cmd...>`、`commander shell --command "a; b"`、`commander reset\|cancel` |
 | 调试 | `debug status\|halt\|run\|step\|reset\|run-to-cursor`、`elf load\|info`、`src files\|line\|content\|search\|symbol`、`bp add\|list\|del\|enable\|disable\|clear`、`regs`、`mem read\|resolve\|usage`、`stack\|locals`、`disasm`、`functions`、`callgraph`、`hover`、`watch eval\|set`、`periph list\|regs\|nvic\|scb\|systick`、`session list\|save\|load\|del` |
 | Monitor | `monitor status\|elf load\|symbols\|var add\|start\|read\|export` |
+| RTOS | `rtos status\|list\|show\|follow`（需目标已暂停 + 已加载 ELF；`--rtos auto\|freertos\|rtx5\|threadx\|zephyr\|argon`；`list --stack` 读 FreeRTOS 栈剩余） |
 | 串口（bus） | `serial ports\|open\|close\|status\|send\|read\|update`、`serial record start\|stop\|status`、`serial auto-send start\|stop\|update` |
 | 网络（bus） | `net interfaces\|ping`、`net tcp-server start\|stop\|status\|send\|kick\|echo\|auto-send`、`net tcp-client connect\|disconnect\|status\|send\|auto-send`、`net udp start\|stop\|status\|send\|echo\|auto-send`、`net read`、`net tftp server-start\|server-stop\|server-status\|server-files\|get\|put` |
 | USB（bus） | `usb doctor`、`usb list`、`usb capture start\|stop\|status\|transfers\|detail\|devices\|open\|save`、`usb desc parse\|validate\|build\|emit\|template\|from-capture`、`usb winusb list\|info\|open\|control\|read\|write\|pipe\|echo\|close`、`usb hid list\|open\|read\|write\|feature\|close`、`usb cdc list\|open\|send\|read\|break\|close`、`usb test run\|list` |
@@ -445,6 +446,9 @@ omni usb test run --file case.json --keep-going      # 默认失败即停
 | `debug mem resolve --json` | `address`、`name`、`size` |
 | `debug watch eval --json` | `info.value` / `info.available` / `info.address` |
 | `debug periph regs --json` | `values[].address` / `.value` |
+| `rtos status --json` | `success`、`detected`、`rtos.id` / `.name`、`halted`、`scheduler_running`、`stack_supported`、`count`；未检测到时有 `reason` |
+| `rtos list --json` | 与 `status` 相同，另含 `total`（过滤前总数）与 `tasks[]`：`id`、`name`、`state`、`state_kind`、`state_id`、`priority`、`current`、`sp`、`description`、`kind`、`stack` |
+| `rtos show --json` | 与 `list` 相同，另含 `task`（单任务对象） |
 | `monitor status --json` | `running`、`rate_hz`、`actual_rate_hz`、`variable_count`、`buffer_size`、`latest_t_ms` |
 | `monitor read --json` | `segments[].vars[]`、`segments[].samples[].t_ms` / `.values[]`；`--follow --json` 每行是 `{t_ms, values}` 的 JSONL |
 
@@ -545,6 +549,29 @@ omni debug bp clear                                 # 会连 commander 设的断
 
 `bp del` / `bp enable` / `bp disable` 支持 `--address`（hex 或符号）或 `--file` + `--line`；
 两类地址常落在同一函数的不同位置，命令内部按「精确 → Thumb 位归一 → 同函数」三级匹配。
+
+### 5.1 RTOS 任务视图
+
+```powershell
+omni debug elf load .\Objects\stm32f407\omni.axf
+omni debug reset --mode run
+Start-Sleep -Seconds 1
+omni debug halt                                    # RTOS 视图要求目标暂停
+omni rtos status                                   # RTOS 类型 / 调度器 / 任务数
+omni rtos list                                     # 任务 / 状态 / 优先级 / 当前 / 栈指针 / TCB
+omni rtos list --stack                             # 附加栈剩余（扫描 FreeRTOS 0xA5 填充）
+omni rtos list --json
+omni rtos show LED                                 # 单任务详情（含栈剩余）
+omni rtos follow --interval-ms 500 --count 10      # 采样刷新（Ctrl+C 退出）
+omni rtos list --rtos freertos --filter uart --sort priority
+```
+
+`state_kind` 统一为 running/ready/blocked/suspended/terminated/handler/unknown，`state` /
+`priority` 保留 RTOS 原始语义；FreeRTOS 与 CMSIS-FreeRTOS 共用 `freertos` 插件。
+`stack` 仅 FreeRTOS 有值（从 TCB 的 `pxStack` 向上扫描 0xA5 填充，`free_bytes` 为
+高水位剩余，`truncated` 表示扫描到上限），其他 RTOS 为 `null`。
+`--json` 的 `count` 是过滤后数量、`total` 是过滤前总数；`follow --json` 输出 JSONL。
+未暂停时命令返回 1 并提示先 `omni debug halt`；未检测到 RTOS 时检查调度器是否启动、ELF 是否与固件一致。
 
 ### 6. 内存与外设
 

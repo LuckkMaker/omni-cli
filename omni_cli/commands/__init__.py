@@ -18,6 +18,7 @@ from . import net
 from . import pack
 from . import probe
 from . import rtt
+from . import rtos
 from . import serial
 from . import system
 from . import target
@@ -41,6 +42,7 @@ _MODULES = (
     pack,
     probe,
     rtt,
+    rtos,
     serial,
     system,
     target,

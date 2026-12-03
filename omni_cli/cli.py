@@ -31,7 +31,7 @@ COMMAND_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
     ("Backend", ("backend",)),
     ("Debug & Flash",
      ("probe", "target", "flash", "debug", "commander", "monitor",
-      "rtt", "device", "pack", "file", "system", "tool")),
+      "rtt", "rtos", "device", "pack", "file", "system", "tool")),
     ("Project Build", ("boards", "build", "config", "modules", "toolchain")),
     ("Serial / Network / USB", ("serial", "net", "usb")),
 ]
