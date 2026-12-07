@@ -125,8 +125,10 @@ def _start(c: ApiClient, args):
     }
     data = c.post(f"/api/probes/{uid}/rtt/start", payload)
     if getattr(args, "reset", False) and data.get("success"):
-        # 先挂 RTT 再复位：否则固件在 RTT 就绪前就把启动日志打完，环形缓冲里只剩尾巴
-        reset = c.post(f"/api/probes/{uid}/zone/debug/reset", {"mode": "run"})
+        # 先挂 RTT 再复位：否则固件在 RTT 就绪前就把启动日志打完，环形缓冲里只剩尾巴。
+        # 必须用 RTT 专用复位接口：它会在后端置 expect_reset，复位后继续复用当前会话；
+        # zone 复位会广播 device.reset，按设计会让 RTT 会话失效（刚启动就被停掉）。
+        reset = c.post(f"/api/probes/{uid}/rtt/device/reset", {"run": True})
         data["reset"] = reset
     finish(args, data, _render_start(data))
     return 0 if data.get("success") else 1
