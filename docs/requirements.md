@@ -67,5 +67,6 @@ omni usb doctor                # USBPcap / 管理员 / WinUSB 环境
 | 抓包列表「数据」列 / `--data-per-line` | CLI 0.29.0 |
 | `transfers --vid/--pid` 视图过滤 | CLI 0.31.0 / bus 0.2.0 |
 | `usb capture bind/unbind` | CLI 0.32.0 |
+| `build -t stack-report` | CLI 0.57.0（AC6 `--callgraph` / GCC `-fcallgraph-info=su` / clang `-fstack-usage`） |
 
 > 里程碑与验收标准见 `omni-backend/docs/usb-plan.md`。

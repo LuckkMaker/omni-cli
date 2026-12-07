@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.56.0**（`omni rtos` 增加栈剩余扫描与采样刷新）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.57.0**（`omni build -t stack-report` 增加构建期栈深度分析）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -425,7 +425,11 @@ python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407
 | `--cmake` | 强制重新执行 CMake 配置（默认已有构建目录时跳过） |
 | `--clean` | 先删除该上下文的构建目录 |
 | `--configure-only` | 只配置，不编译 |
-| `-t/--target T` | `size` / `clean` / `flash` / `run` / 或任意 cmake 目标 |
+| `-t/--target T` | `size` / `clean` / `flash` / `run` / `rom-report` / `ram-report` / `footprint` / `stack-report` / 任意 cmake 目标 |
+| `--stack-size BYTES` | 栈分析：覆盖主栈容量（默认从 link map / 内存区域读取） |
+| `--stack-root NAME` | 栈分析：追加根函数，可重复（用于没按 `*Thread`/`*Task` 命名的任务/回调） |
+| `--stack-task NAME=BYTES` | 栈分析：给任务入口指定栈容量，可重复 |
+| `--stack-top N` | 栈分析：函数帧显示条数（默认 20） |
 | `-o/--cmake-arg ARG` | 额外 cmake 参数（写成 `--cmake-arg=-DFOO=1`，可重复） |
 | `--runner-arg ARG` | 传给 runner（`omni flash program`）的参数，可重复 |
 | `-j/--jobs N` | 并行任务数 |
@@ -440,7 +444,9 @@ omni build -b stm32f407ig --project-dir examples\basic\template
 omni build -b stm32f407ig --project-dir examples\basic\template --clean
 omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
 omni build -b stm32f407ig --project-dir examples\basic\template -t size
-omni build -b stm32f407ig --project-dir examples\basic\template --json
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report,rom-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report --json
 ```
 
 `-t size` 会先构建再跑工程的 size 工具（GCC/CLANG 是 `arm-none-eabi-size` / `llvm-size`，
@@ -482,6 +488,53 @@ AC6/AC5 用 armlink map），`[#...]` 是 20 格的占用条，右侧是「已�
 
 原始日志（无 ANSI 转义）始终写到 `<build-dir>/build.log`，`--json` 里也有
 `log`、`first_error`、`failed_targets`、`memory_regions` 等字段。
+
+#### 构建期栈分析（`-t stack-report`）
+
+构建成功后按**根**（`main` / 中断向量 / `*Thread`、`*Task`）打印最坏栈深度、调用链，
+以及和主栈容量的百分比：
+
+```text
+栈分析  omni.axf（ac6，armlink-callgraph）
+  主栈容量  1 KB （内存区域 ARM_LIB_STACK）
+  主栈  368 B / 1 KB  35.9%   main → app_main → osThreadNew → ...
+  中断  SysTick_Handler  72 B / 1 KB  7.0%
+  任务  led_thread  192 B / 256 B  75.0%
+  函数
+      16 B  main
+      ...
+  未知
+    12 个函数栈大小未知（汇编/无法分析）
+  说明  AC6 数据来自 armlink --callgraph，属于静态上界；未含异常帧和中断嵌套。
+```
+
+`omni build` 会自动给当前构建目录注入分析开关：
+
+| 编译器 | 开关 | 结果 |
+| --- | --- | --- |
+| AC6 | 链接加 `--callgraph` | `omni.htm`，含每个函数的 `Max Depth` / `Call Chain` |
+| GCC | `-fcallgraph-info=su -fstack-usage` | `*.ci` 调用图，CLI 自己算最长路径 |
+| clang | `-fstack-usage` | `*.su` 函数帧，没有调用图 |
+
+GCC 侧要求编译器支持 `-fcallgraph-info=su`（Arm GNU Toolchain 13.3 实测）；AC6 要求
+armlink 支持 `--callgraph`（Arm Compiler 6.23 实测）。不支持时命令会在编译/链接阶段
+报错，不会静默降级。
+
+开关写入当前构建目录的 CMake 缓存，**首次开启可能触发重编译/重链接**；之后增量构建
+不受影响。想彻底关掉时用 `--clean` 重建。分析产物（`omni.htm`、`*.ci`）必须比镜像/
+对象新；旧产物会被拒绝，用 `--clean` 重建。
+
+选项：
+
+- `--stack-size BYTES`：覆盖主栈容量（map/内存区域里找不到时）；
+- `--stack-root NAME`：追加根函数，可重复；用于没按 `*Thread`/`*Task` 命名的任务或回调；
+- `--stack-task NAME=BYTES`：给任务入口配容量，可重复；
+- `--stack-top N`：函数帧显示条数（默认 20）。
+
+可信度：AC6 是静态**上界**（未含异常帧/中断嵌套），GCC 是静态**下界**（函数指针、
+汇编、预编译库未计入），clang 只到函数帧。`--json` 的 `stack` 字段带
+`confidence`（`upper` / `lower` / `partial`）、`main`、`roots`、`functions`、`unknown`。
+栈分析失败不会掩盖构建结果：构建成功但分析失败时退出码非零，并提示缺失的产物。
 
 ### `toolchain` — 工具解析（本地命令）
 

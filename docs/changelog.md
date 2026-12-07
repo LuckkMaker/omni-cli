@@ -3,6 +3,26 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.57.0（2026-12-07）
+
+- 新增 `omni build -t stack-report`：构建成功后按根（`main` / 中断向量 /
+  `*Thread`、`*Task`）输出最坏栈深度、调用链和主栈占用率；可与 `rom-report`、
+  `ram-report`、`footprint` 逗号组合。
+- 自动注入分析开关：AC6 链接 `--callgraph`（读 `omni.htm`）；GCC
+  `-fcallgraph-info=su -fstack-usage`（读 `*.ci` 并计算最长调用链）；clang
+  `-fstack-usage`（只给函数帧，明确标注无调用图）。开关写入构建目录缓存，
+  首次开启可能触发重编译/重链接。
+- 新增 `--stack-size BYTES`、`--stack-root NAME`（可重复）、
+  `--stack-task NAME=BYTES`（可重复）、`--stack-top N`。
+- `--json` 新增 `stack`：`confidence`（`upper` / `lower` / `partial`）、
+  `main`、`roots`、`functions`、`unknown`、`capacity_source`。AC6 结果标注为
+  静态上界，GCC 为静态下界；函数指针、汇编、预编译库、递归等缺口进入
+  `unknown`，不伪装成精确值。
+- 分析产物做新鲜度校验（`omni.htm` vs `omni.axf`，`.ci` vs 对象文件），旧的
+  不完整产物会提示 `--clean` 重建，避免静默使用旧结果。
+- 不依赖后端或 omni 框架新版本；旧的构建目录首次加 `-t stack-report` 会自动
+  重新 configure。
+
 ## 0.56.0（2026-12-03）
 
 - `rtos list --stack` 与 `rtos show` 增加 FreeRTOS 任务栈剩余字节：从 TCB 的 `pxStack`

@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.56.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.57.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.56.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.56.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.57.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
 | 后端版本基线 | link `0.5.0` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -132,7 +132,7 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 | 区域 | 命令 |
 |------|------|
 | 工程配置 | `config generate\|menuconfig\|bsp\|sync-keil`（都可带 `--config-dir DIR`；menuconfig 会把改动回写 `board.conf`） |
-| 构建 | `build -b <board> [-c ac6\|gcc\|clang\|ac5] [-t size\|clean\|flash\|run\|rom-report\|ram-report\|<cmake target>]` |
+| 构建 | `build -b <board> [-c ac6\|gcc\|clang\|ac5] [-t size\|clean\|flash\|run\|rom-report\|ram-report\|footprint\|stack-report\|<cmake target>]` |
 | 板定义 | `boards list\|show\|check\|sync` |
 | 模块注册表 | `modules list\|check\|generate [--check]` |
 | 工具链 | `toolchain [--json]` |
@@ -173,6 +173,31 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t ram-report --
 也可 `-t rom-report,ram-report`。实现直接读 ELF 符号表，
 AC6 `.axf` 与 GCC/CLANG `.elf` 同一套，不依赖 `nm` / `fromelf`；`-t` 的其它值原样透传给
 `cmake --build --target`。
+
+按**调用链**看栈深度（0.57.0+；构建完成后分析，不占用构建目标）：
+
+```powershell
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report,rom-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report --json
+omni build -b stm32f407ig -t stack-report --stack-task uart_thread=1024
+omni build -b stm32f407ig -t stack-report --stack-root my_callback --stack-size 2048
+```
+
+首次用 `-t stack-report` 时，CLI 会给当前构建目录注入分析开关（AC6 链接 `--callgraph`，
+GCC `-fcallgraph-info=su -fstack-usage`，clang `-fstack-usage`），可能触发一次重编译或
+重链接；之后增量构建正常。输出按根（`main`、中断、`*Thread`/`*Task`）给最坏深度、
+调用链和主栈百分比；任务栈容量不知道时只给深度，可用 `--stack-task` 补。
+
+可信度必须区分：
+
+- AC6：`omni.htm` 的 `Max Depth`，静态**上界**；未含异常帧和中断嵌套；
+- GCC：`.ci` 调用图，静态**下界**；函数指针、汇编、预编译库未计入；
+- clang：只有 `-fstack-usage` 函数帧，**没有调用链**。
+
+`--json` 的 `stack.confidence` 是 `upper` / `lower` / `partial`；`stack.unknown` 列出
+函数指针、递归、汇编等缺口。旧 `omni.htm`/`.ci` 会被拒绝，提示 `--clean` 重建。
+分析开关写入构建目录缓存，换编译器/构建类型时各自独立。
 
 **服务路由**：命令组自动决定连哪个后端——`serial` / `net` 走 `bus`，其余走 `link`；
 任何叶子命令都能用 `--service link|bus` 覆盖。两个服务是**独立进程、独立登记表**

@@ -53,6 +53,7 @@ class Section:
     addr: int
     size: int
     type: int
+    offset: int = 0
 
     @property
     def in_rom(self) -> bool:
@@ -73,6 +74,7 @@ class Symbol:
     kind: str  # "rom" / "ram"
     value: int = 0
     anonymous: bool = False  # 段符号（如 STACK / HEAP），没有对应源码符号
+    symbol_type: str = ""  # "func" / "object" / "section"
 
 
 @dataclass
@@ -136,11 +138,12 @@ class _ElfReader:
 
         return [
             Section(index=i, name=name_of(fields[0]), flags=fields[2],
-                    addr=fields[3], size=fields[5], type=fields[1])
+                    addr=fields[3], size=fields[5], type=fields[1],
+                    offset=fields[4])
             for i, fields in enumerate(raw)
         ]
 
-    def symbols(self, sections: list) -> list:
+    def symbols(self, sections: list, include_zero_size: bool = False) -> list:
         by_index = {section.index: section for section in sections}
         marks = {s.index for s in sections if s.type == SHT_NOBITS or s.size}
 
@@ -179,13 +182,17 @@ class _ElfReader:
                     name_off, value, size, info, _other, shndx = entry
                 if i == 0 or shndx in (_SHN_UNDEF, _SHN_ABS, _SHN_COMMON):
                     continue
-                if size == 0 or shndx not in marks:
+                if shndx not in marks:
                     continue
                 section = by_index.get(shndx)
                 if section is None:
                     continue
                 sym_type = info & 0xF
                 if sym_type not in (STT_OBJECT, STT_FUNC, STT_SECTION):
+                    continue
+                # 体积报告只统计有大小的符号；栈分析还需要 size=0 的函数
+                # （libgcc / 编译器运行时里很常见），否则调用图会被截断。
+                if size == 0 and not (include_zero_size and sym_type == STT_FUNC):
                     continue
                 end = strtab.find(b"\x00", name_off)
                 name = strtab[name_off:end].decode("utf-8", "replace") if end >= 0 else ""
@@ -196,12 +203,15 @@ class _ElfReader:
                     continue
                 out.append(Symbol(name=name, size=size, section=section.name,
                                   kind=kind, value=value,
-                                  anonymous=(sym_type == STT_SECTION)))
+                                  anonymous=(sym_type == STT_SECTION),
+                                  symbol_type=("func" if sym_type == STT_FUNC else
+                                               "object" if sym_type == STT_OBJECT else
+                                               "section")))
             return _drop_overlapping_sections(out)
         return []
 
 
-def read_elf(path: str) -> ElfSymbols:
+def read_elf(path: str, include_zero_size: bool = False) -> ElfSymbols:
     try:
         with open(path, "rb") as handle:
             data = handle.read()
@@ -210,7 +220,7 @@ def read_elf(path: str) -> ElfSymbols:
     try:
         reader = _ElfReader(data)
         sections = reader.sections()
-        symbols = reader.symbols(sections)
+        symbols = reader.symbols(sections, include_zero_size=include_zero_size)
     except (ValueError, struct.error) as exc:
         raise ProjectError(f"解析 ELF 失败: {path}: {exc}", code=1) from exc
     return ElfSymbols(sections=sections, symbols=symbols)

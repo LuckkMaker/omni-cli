@@ -25,8 +25,15 @@ from ..builder.runner import (
     DEFAULT_COMPILER,
     _cli_base,
     build_directory,
+    map_file,
     run_build,
     runner_argv,
+)
+from ..builder.stack import (
+    analyze as analyze_stack,
+    analysis_cmake_args,
+    format_report as format_stack,
+    split_stack_target,
 )
 from ..context import ProjectError
 from ..formatting import Palette, color_enabled
@@ -50,9 +57,18 @@ def add_parser(sub):
     p.add_argument("--configure-only", action="store_true", default=False,
                    help="只做 CMake 配置，不编译")
     p.add_argument("-t", "--target", default=None, metavar="TARGET",
-                   help="size | clean | flash | run | rom-report | ram-report | footprint | <cmake target>；"
-                        "flash/run 构建后调用 runner；rom/ram-report/footprint 构建后按符号打印体积"
-                        "（可逗号组合，如 rom-report,ram-report）")
+                   help="size | clean | flash | run | rom-report | ram-report | footprint | "
+                        "stack-report | <cmake target>；flash/run 构建后调用 runner；"
+                        "rom/ram-report/footprint 构建后按符号打印体积；stack-report 构建后"
+                        "分析栈深度（可逗号组合，如 stack-report,rom-report）")
+    p.add_argument("--stack-size", dest="stack_size", type=int, default=None, metavar="BYTES",
+                   help="栈分析：覆盖主栈容量（默认从 map/内存区域读取）")
+    p.add_argument("--stack-root", dest="stack_roots", action="append", default=None,
+                   metavar="NAME", help="栈分析：追加根函数（可重复）")
+    p.add_argument("--stack-task", dest="stack_tasks", action="append", default=None,
+                   metavar="NAME=BYTES", help="栈分析：给任务入口指定栈容量（可重复）")
+    p.add_argument("--stack-top", dest="stack_top", type=int, default=20, metavar="N",
+                   help="栈分析：函数帧显示条数（默认 20）")
     p.add_argument("--runner-arg", dest="runner_args", action="append", default=None,
                    metavar="ARG", help="额外传给 runner（omni flash program）的参数（可重复）")
     p.add_argument("-o", "--cmake-arg", dest="cmake_args", action="append", default=None,
@@ -122,9 +138,43 @@ def _build(args) -> int:
         reporter.info(f"omni root: {ctx.omni_root}")
         reporter.info("omni CLI : " + " ".join(_cli_base()))
 
-    # 体积报告只是"构建完再分析"，不交给 cmake/ninja 当目标。
-    footprints = report_kinds(args.target)
-    build_target = None if footprints else args.target
+    # 体积/栈报告只是"构建完再分析"，不交给 cmake/ninja 当目标。
+    stack_requested, rest_target = split_stack_target(args.target)
+    footprints = report_kinds(rest_target)
+    if stack_requested and rest_target in ("flash", "run"):
+        raise ProjectError(
+            f"-t {args.target}：stack-report 不能与 flash/run 组合", code=2)
+    if stack_requested and args.configure_only:
+        raise ProjectError(
+            "stack-report 需要实际构建，不能与 --configure-only 组合", code=2)
+    if stack_requested and args.compiler == "ac5":
+        raise ProjectError(
+            "stack-report 暂不支持 ac5（缺少工具链文件；请用 ac6 / gcc / clang）", code=2)
+    if not stack_requested and any((args.stack_size, args.stack_roots,
+                                    args.stack_tasks, args.stack_top != 20)):
+        raise ProjectError(
+            "--stack-size/--stack-root/--stack-task/--stack-top 只在 "
+            "-t stack-report 时有效", code=2)
+    if stack_requested and args.stack_size is not None and args.stack_size <= 0:
+        raise ProjectError("--stack-size 必须是正整数", code=2)
+    if stack_requested and args.stack_top <= 0:
+        raise ProjectError("--stack-top 必须是正整数", code=2)
+    task_sizes = _task_sizes(args.stack_tasks) if stack_requested else {}
+
+    if stack_requested:
+        build_target = rest_target if (rest_target and not footprints) else None
+    else:
+        build_target = None if footprints else args.target
+
+    stack_args, stack_needs_configure = ([], False)
+    if stack_requested:
+        stack_args, stack_needs_configure = analysis_cmake_args(
+            args.compiler,
+            build_dir,
+            fresh=args.clean or rest_target == "clean",
+            cmake_args=args.cmake_args,
+        )
+    cmake_args = list(args.cmake_args or []) + stack_args
 
     result = run_build(
         project_dir=ctx.project_dir,
@@ -133,11 +183,11 @@ def _build(args) -> int:
         compiler=args.compiler,
         build_type=args.build_type,
         clean=args.clean,
-        force_configure=args.cmake,
+        force_configure=args.cmake or stack_needs_configure,
         configure_only=args.configure_only,
         target=build_target,
         jobs=args.jobs,
-        cmake_args=args.cmake_args,
+        cmake_args=cmake_args,
         verbose=args.verbose,
         stream_build=not quiet,
         stream=None if quiet else reporter.line,
@@ -171,6 +221,31 @@ def _build(args) -> int:
                     reporter.info(line)
                 reporter.info("")
 
+    if stack_requested:
+        elf = result.artifacts.get("omni.axf") or result.artifacts.get("omni.elf")
+        if not elf:
+            raise ProjectError(
+                f"-t {args.target} 需要 omni.axf 或 omni.elf，但构建产物里没有", code=1)
+        map_path = (result.artifacts.get("omni.axf.map")
+                    or result.artifacts.get("omni.elf.map")
+                    or os.path.join(build_dir, map_file(args.compiler)))
+        report = analyze_stack(
+            args.compiler,
+            build_dir=build_dir,
+            elf_path=elf,
+            map_path=map_path,
+            regions=result.memory_regions,
+            capacity=args.stack_size,
+            roots=args.stack_roots or (),
+            task_sizes=task_sizes,
+            top=args.stack_top,
+        )
+        payload["stack"] = report.as_dict()
+        if not getattr(args, "quiet", False) and not getattr(args, "json_", False):
+            for line in format_stack(report, top=args.stack_top):
+                reporter.info(line)
+            reporter.info("")
+
     # runner 目标（flash / run）：构建完成后调用 omni flash program。
     if result.runner:
         # AC6 产物是 omni.axf，GCC/CLANG 是 omni.elf；两种都接受。
@@ -194,6 +269,25 @@ def _build(args) -> int:
     if getattr(args, "json_", False):
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
+
+
+def _task_sizes(items) -> dict:
+    """把 ``--stack-task name=bytes`` 解析成 {name: bytes}。"""
+
+    sizes: dict = {}
+    for item in items or []:
+        name, sep, value = str(item).partition("=")
+        name = name.strip()
+        if not sep or not name:
+            raise ProjectError(f"--stack-task 需要 NAME=BYTES，收到 '{item}'", code=2)
+        try:
+            size = int(value.strip(), 0)
+        except ValueError as exc:
+            raise ProjectError(f"--stack-task '{item}' 的字节数不是整数", code=2) from exc
+        if size <= 0:
+            raise ProjectError(f"--stack-task '{item}' 的字节数必须是正整数", code=2)
+        sizes[name] = size
+    return sizes
 
 
 def _run_runner(argv: list, *, quiet: bool, verbose: bool, log) -> int:

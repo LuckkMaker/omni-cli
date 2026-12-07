@@ -169,6 +169,16 @@ def test_parser() -> None:
           and args.json_ and args.target == "omni-size-template"
           and args.cmake_args == ["-DFOO=1"], str(args))
 
+    args = parser.parse_args([
+        "build", "-b", "x", "-t", "stack-report", "--stack-size", "1024",
+        "--stack-root", "main", "--stack-root", "led_thread",
+        "--stack-task", "led_thread=256", "--stack-top", "5",
+    ])
+    check("parser.stack", args.target == "stack-report" and args.stack_size == 1024
+          and args.stack_roots == ["main", "led_thread"]
+          and args.stack_tasks == ["led_thread=256"] and args.stack_top == 5,
+          str(args))
+
 
 def test_cache_context() -> None:
     with tempfile.TemporaryDirectory() as tmp:
