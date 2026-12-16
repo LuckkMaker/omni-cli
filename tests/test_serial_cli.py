@@ -261,19 +261,28 @@ def test_out_file():
 # ── 2. serial 命令组 ────────────────────────────────────────
 
 class StubClient:
-    """记录调用并回放结果的 API 客户端替身。"""
+    """记录调用并回放结果的 API 客户端替身。
 
-    def __init__(self, get_result=None, post_result=None):
+    get_result 可以是固定字典，也可以是 ``path -> dict`` 的函数（同一次命令里
+    先后打多个 GET 时用）；post_error 给定异常时 POST 直接抛出（模拟旧后端 404）。
+    """
+
+    def __init__(self, get_result=None, post_result=None, post_error=None):
         self.calls = []
         self._get = get_result if get_result is not None else {}
         self._post = post_result if post_result is not None else {"success": True}
+        self._post_error = post_error
 
     def get(self, path):
         self.calls.append(("GET", path, None))
+        if callable(self._get):
+            return self._get(path)
         return self._get
 
     def post(self, path, payload=None):
         self.calls.append(("POST", path, payload))
+        if self._post_error is not None:
+            raise self._post_error
         return self._post
 
 
@@ -532,6 +541,71 @@ def argparse_SubParsersAction():
     return argparse._SubParsersAction
 
 
+def test_serial_clear_and_latest():
+    print("[13] serial clear / read --latest")
+    from omni_cli import cursors
+    from omni_cli.client import ApiError
+    from omni_cli.commands import serial as S
+
+    # 游标写的是用户级状态目录，测试里指到临时目录，避免污染真实游标
+    old_state = os.environ.get("OMNI_BUS_STATE_DIR")
+    tmp_state = tempfile.mkdtemp(prefix="omni-bus-state-")
+    os.environ["OMNI_BUS_STATE_DIR"] = tmp_state
+    try:
+        # 新后端：POST /api/serial/clear，游标推进到 next_seq
+        c = StubClient(post_result={"success": True, "cleared_bytes": 4096, "next_seq": 42})
+        rc, out, _ = _run_serial(S._clear, c, _sargs(id="cli"))
+        check("clear 走 POST /api/serial/clear",
+              c.calls[0] == ("POST", "/api/serial/clear", {"connection_id": "cli"}),
+              str(c.calls[0]))
+        check("clear 回显清掉的字节数", "4096" in out, out)
+        check("clear 推进本地游标", cursors.load_cursor("serial:cli", "bus") == 42,
+              str(cursors.load_cursor("serial:cli", "bus")))
+
+        # 旧后端（bus < 0.4.0）：404 降级为只推游标，并说明缓存未释放
+        c = StubClient(get_result={"connected": True, "capture": {"next_seq": 7}},
+                       post_error=ApiError(404, "Not Found"))
+        rc, out, err = _run_serial(S._clear, c, _sargs(id="cli"))
+        check("旧后端降级退出码 0", rc == 0, str(rc))
+        check("旧后端提示缓存未释放", "不支持 clear" in err and "0.4.0" in err, err)
+        check("降级时游标取 status.next_seq", cursors.load_cursor("serial:cli", "bus") == 7,
+              str(cursors.load_cursor("serial:cli", "bus")))
+
+        # read --latest：先取 next_seq，再从该游标读，不重放历史
+        def _get(path):
+            if path.startswith("/api/serial/status"):
+                return {"connected": True, "capture": {"next_seq": 100, "oldest_seq": 1}}
+            return _resp([_chunk(101, b"NEW")], next_seq=102, cursor=102)
+
+        c = StubClient(get_result=_get)
+        args = _sargs(id="cli", since=None, max_bytes=4096, wait=None, follow=False,
+                      interval=0.2, duration=0.0, out=None, encoding=None, hex=False,
+                      latest=True)
+        out, err = FakeStdout(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = S._read(c, args)
+        data_calls = [call for call in c.calls if call[1].startswith("/api/serial/data")]
+        check("--latest 从 status.next_seq 起读",
+              bool(data_calls) and "since=100" in data_calls[0][1], str(data_calls))
+        check("--latest 只输出新数据", out.raw == b"NEW", repr(out.raw))
+
+        # --latest 与 --since 互斥
+        c = StubClient()
+        args = _sargs(id="cli", since=0, max_bytes=4096, wait=None, follow=False,
+                      interval=0.2, duration=0.0, out=None, encoding=None, hex=False,
+                      latest=True)
+        out, err = FakeStdout(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = S._read(c, args)
+        check("--latest 与 --since 互斥", rc == 1 and "不能同时" in err.getvalue(),
+              err.getvalue())
+    finally:
+        if old_state is None:
+            os.environ.pop("OMNI_BUS_STATE_DIR", None)
+        else:
+            os.environ["OMNI_BUS_STATE_DIR"] = old_state
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -550,6 +624,7 @@ def main() -> int:
     test_serial_read_and_update()
     test_record_and_auto_send()
     test_categorized_help()
+    test_serial_clear_and_latest()
     print()
     if failures:
         print(f"FAILED: {len(failures)} 项")

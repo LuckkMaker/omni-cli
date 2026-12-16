@@ -9,11 +9,12 @@ import base64
 import os
 import sys
 
-from ..client import ApiClient
+from .. import cursors
+from ..client import ApiClient, ApiError
 from ..formatting import ctx_error, print_table
 from ..options import common_parser
 from ..runtime import finish, run_command
-from ._stream import run_cursor_stream
+from ._stream import run_cursor_stream, since_now
 
 
 def add_parser(sub):
@@ -45,6 +46,12 @@ def add_parser(sub):
     s.add_argument("--id", default="cli", metavar="ID", help="连接实例 ID（默认 cli）")
     s.set_defaults(func=run_command(_close))
 
+    s = ps.add_parser(
+        "clear", parents=[common_parser()],
+        help="清空接收缓冲（后端丢弃已缓存数据，seq 不重置）")
+    s.add_argument("--id", default="cli", metavar="ID", help="连接实例 ID（默认 cli）")
+    s.set_defaults(func=run_command(_clear))
+
     s = ps.add_parser("send", parents=[common_parser()], help="发送数据（文本 / 十六进制 / 二进制文件）")
     s.add_argument("--text", metavar="TEXT", help="发送文本（默认追加换行，用 --no-newline 关闭）")
     s.add_argument("--hex", metavar="HEX", help="发送十六进制字节，如 48656C6C6F")
@@ -59,6 +66,7 @@ def add_parser(sub):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Examples:\n"
                "  omni serial read --id cli                # 读取当前已接收数据\n"
+               "  omni serial read --id cli --latest        # 只看从现在开始的新数据\n"
                "  omni serial read --wait 500              # 等待 500ms 内到达的数据\n"
                "  omni serial read --follow --out rx.bin   # 持续接收并落盘\n"
                "  omni serial send --text AT && omni serial read --wait 300",
@@ -67,6 +75,9 @@ def add_parser(sub):
     s.add_argument("--since", type=int, default=None,
                    help="从指定 seq 开始读取（0=从最旧可用数据；默认续读上次位置，"
                         "首次读则从最旧开始）")
+    s.add_argument("--latest", action="store_true",
+                   help="只看从现在开始的新数据（等价 `--since <当前 next_seq>`，"
+                        "不能与 --since 同用）")
     s.add_argument("--max-bytes", type=int, default=65536,
                    help="单次最多读取的字节数（默认 65536）")
     s.add_argument("--wait", type=int, default=None, metavar="MS",
@@ -238,7 +249,53 @@ def _send(c: ApiClient, args):
     return 0
 
 
+def _capture_stats(c: ApiClient, connection_id: str) -> dict:
+    """取接收缓冲统计（`serial status` 的 capture 段）；不可用时返回空字典。"""
+    try:
+        data = c.get(f"/api/serial/status?connection_id={connection_id}")
+    except ApiError:
+        return {}
+    return data.get("capture") or {}
+
+
+def _clear(c: ApiClient, args):
+    try:
+        data = c.post("/api/serial/clear", {"connection_id": args.id})
+    except ApiError as e:
+        # 旧后端（bus < 0.4.0）没有这条路由：退化为只推进本地游标并说明差异
+        if e.status not in (404, 405):
+            raise
+        return _clear_cursor_only(c, args, e)
+
+    next_seq = int(data.get("next_seq") or 0)
+    if next_seq:
+        cursors.save_cursor(f"serial:{args.id}", next_seq, "bus")
+    human = f"接收缓冲已清空（{data.get('cleared_bytes', 0)} 字节，实例 {args.id}）"
+    if next_seq:
+        human += f"；后续 read 从 next_seq={next_seq} 开始"
+    finish(args, data, human)
+    return 0
+
+
+def _clear_cursor_only(c: ApiClient, args, error: ApiError) -> int:
+    next_seq = int(_capture_stats(c, args.id).get("next_seq") or 0)
+    if next_seq:
+        cursors.save_cursor(f"serial:{args.id}", next_seq, "bus")
+    result = {"cleared": False, "backend_clear": False, "next_seq": next_seq, "id": args.id}
+    if not args.json_ and not args.quiet:
+        print(f"提示: 后端不支持 clear（{error.detail}），本次只把本地游标推进到 {next_seq}；"
+              "后端环形缓存仍占用内存，升级 bus 后端（≥ 0.4.0）后才能真正释放。",
+              file=sys.stderr)
+    finish(args, result, f"已跳过历史数据（本地游标 → {next_seq}，实例 {args.id}）")
+    return 0
+
+
 def _read(c: ApiClient, args):
+    if getattr(args, "latest", False):
+        if args.since is not None:
+            return ctx_error("--latest 与 --since 不能同时使用：--latest 从当前末尾开始读。")
+        args.since = since_now(lambda: _capture_stats(c, args.id))
+
     if args.wait is not None:
         if args.follow:
             return ctx_error("--wait 是一次性同步等读，不能与 --follow 同用。")
@@ -257,11 +314,14 @@ def _read(c: ApiClient, args):
             return c.get(f"/api/serial/data?connection_id={args.id}"
                          f"&since={since}&max_bytes={max_bytes}")
 
+    empty_hint = ("（--latest 只读开始之后的新数据：这期间没有新数据到达）"
+                  if getattr(args, "latest", False) else
+                  "（暂无接收数据：确认对端已发送且波特率/校验位匹配，"
+                  "或先执行 `omni serial open`）")
     return run_cursor_stream(
         args, _fetch,
         subject="串口",
-        empty_hint="（暂无接收数据：确认对端已发送且波特率/校验位匹配，"
-                   "或先执行 `omni serial open`）",
+        empty_hint=empty_hint,
         cursor_key=f"serial:{args.id}",
         service_name="bus",
     )

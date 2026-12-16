@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.57.0**（`omni build -t stack-report` 增加构建期栈深度分析）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.58.0**（`serial` 增加 `read --latest` 与 `clear`，清空后端接收缓冲）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -277,9 +277,10 @@ omni backend stop bus
 | `ports` | 枚举主机串口（COM 口），含 VID:PID 与厂商 |
 | `open` | 打开串口：`--port` 必填；`--baud/--bytesize/--parity/--stopbits/--flow/--rts/--dtr` 配置线路参数；`--id` 指定连接实例（默认 `cli`，多口并行各自指定） |
 | `send` | 发送数据：`--text`（默认补换行，`--no-newline` 关闭）/ `--hex` / `--file` 三选一 |
-| `read` | 读取接收缓冲：默认原始字节直写 stdout；`--since` 游标续读、`--wait MS` 同步等读（AT 命令式）、`--follow` 持续跟踪、`--encoding` 解码显示、`--hex` 十六进制转储、`--out FILE` 落盘、`--json` base64 无损 |
+| `read` | 读取接收缓冲：默认原始字节直写 stdout；`--since` 游标续读、`--latest` 只看从现在开始的新数据、`--wait MS` 同步等读（AT 命令式）、`--follow` 持续跟踪、`--encoding` 解码显示、`--hex` 十六进制转储、`--out FILE` 落盘、`--json` base64 无损 |
 | `status` | 串口开合状态 + 接收缓冲统计（oldest_seq / next_seq / dropped） |
 | `close` | 关闭串口；接收缓存保留，仍可 `read` 回看 |
+| `clear` | 清空接收缓冲：后端丢弃已缓存数据（释放 1 MiB 环形缓存），seq 不重置；本地游标同步推进到 `next_seq` |
 | `update` | 在线更新参数（`--baud / --rts / --no-rts / --dtr / --no-dtr`），无需关闭重开 |
 | `record start/stop/status` | **后端侧录制**：`--out PATH` 落盘。与 `read --out` 的区别是录在后端——关掉终端仍继续，且不受客户端卡顿影响 |
 | `auto-send start/stop/update` | 定时循环发送（`--hex` + `--interval MS`），后端持有定时器，`stop` 返回发送/失败计数 |
@@ -289,7 +290,9 @@ omni serial ports
 omni serial open --port COM3 --baud 115200
 omni serial send --text "AT+GMR"
 omni serial read --wait 500                 # 等 500ms 内到达的响应
+omni serial read --latest                   # 只看从现在开始的新数据（不重放历史）
 omni serial read --follow --out rx.bin      # 持续接收并落盘
+omni serial clear                           # 丢掉已缓存日志，释放后端环形缓存
 omni serial close
 ```
 
@@ -297,6 +300,10 @@ omni serial close
 `lost` 告知）；seq 游标跨串口重开单调递增，多客户端（GUI + CLI）互不影响。
 CLI 收不到数据时先确认：对端已在发送、波特率/校验位匹配、`serial status` 里
 `buffered_bytes` 在增长。
+
+缓冲被大量日志灌满后，`read` 会从最旧可用数据开始返回（`lost` 警告），容易把旧日志
+误当成刚收到的内容：用 `read --latest` 只看新数据，或先 `serial clear` 彻底清空。
+`clear` 需要 bus 后端 ≥ 0.4.0；旧后端会降级为只推进本地游标并提示缓存未释放。
 
 ### `net` — 网络调试（bus 服务）
 
@@ -819,10 +826,12 @@ omni tool map .\omni.map --top 20 --json
 omni commander exec help                     # 列出 pyOCD 全部命令
 omni commander exec help read32              # 查看某命令用法
 omni commander exec read32 0x080000C0 4
+omni commander exec read32 0x40021000 64     # 一次读一段：长度=字节数（这里是 16 个寄存器）
 omni commander exec reg
 omni commander exec list                     # pyOCD 的探针/目标列表（不是命令列表）
 omni commander shell                         # 进 REPL，连续调试最省事
 omni commander shell --command "status; reg"
+omni commander exec run_batch .\regs.txt     # 按文件批量执行（一行一条，失败不中断）
 omni commander cancel                         # 取消正在执行的命令
 omni commander reset                          # 目标切换/重连后重置上下文
 ```

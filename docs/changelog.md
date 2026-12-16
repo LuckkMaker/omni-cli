@@ -3,6 +3,19 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.58.0（2026-12-16）
+
+- 新增 `omni serial clear`：清空接收缓冲（`POST /api/serial/clear`），释放后端
+  1 MiB 环形缓存，并把本地游标同步推进到 `next_seq`。后端 seq 不重置（避免其它
+  客户端把新数据误判成 `session_reset`）；清空后落后游标的读端得到 `lost` + 空数据。
+- 新增 `omni serial read --latest`：只看从现在开始的新数据（等价 `--since <当前
+  next_seq>`），与 `--since` 互斥。缓冲被大量日志灌满后 `read` 会从最旧数据返回，
+  用它避免把旧日志误当成刚收到的内容。
+- 旧 bus 后端（< 0.4.0）没有该路由时，`serial clear` 降级为只推进本地游标，并在
+  stderr 说明缓存仍占用内存。
+- 配套 bus 后端 ≥ **0.4.0**：新增 `POST /api/serial/clear`
+  （`{connection_id}` → `{cleared_bytes, cleared_chunks, oldest_seq, next_seq}`）。
+
 ## 0.57.0（2026-12-07）
 
 - 新增 `omni build -t stack-report`：构建成功后按根（`main` / 中断向量 /

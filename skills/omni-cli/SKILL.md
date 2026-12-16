@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.57.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.58.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.57.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.57.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.58.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
 | 后端版本基线 | link `0.5.0` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -221,21 +221,28 @@ omni serial send --id cdc --text "AT+GMR"            # 文本（默认补
 omni serial send --id cdc --hex "DE AD BE EF"        # 十六进制
 omni serial send --id cdc --file .\payload.bin       # 二进制文件
 omni serial read --id ch340 --wait 500 --hex         # 等 500ms 内的新数据
+omni serial read --id ch340 --latest                 # 只看从现在开始的新数据
 omni serial read --id ch340 --follow --out rx.bin    # 持续接收并落盘
+omni serial clear --id ch340                         # 清空接收缓冲（释放后端环形缓存）
 omni serial close --id cdc                           # 缓存保留，仍可 read 回看
 ```
 
-**三种接收模式的区别**（选错了会白等）：
+**四种接收模式的区别**（选错了会白等）：
 
 | 模式 | 语义 | 典型用途 |
 |------|------|---------|
 | `read`（无参） | 读缓冲区里**已有**的数据 | 抓完再看 |
 | `read --wait MS` | 最多等 MS 毫秒**新**数据，首批到达即返回 | 「发一条、收一条」的 AT 命令式交互 |
 | `read --follow` | 轮询直到 `--duration` 或 Ctrl+C | 长时间跟踪日志 |
+| `read --latest` | 只读**命令启动之后**到达的数据 | 串口日志很吵，只想看刚触发的输出 |
 
 **游标记忆**：`read` 默认续读上次位置（记录在 `%LOCALAPPDATA%\omni-<svc>\.read_cursor.json`），
 所以「send 后 read」不会重放历史；首次读从最旧数据开始；`--since 0` 强制从头，
 `--since N` 覆盖记录。`rtt` / `serial` / `net` 三个流式命令共用这一行为。
+
+缓冲被灌满（1 MiB）后，游标被覆盖的读端会从最旧可用数据返回（带 `lost` 警告），
+旧日志很容易被误当成刚收到的内容：用 `--latest` 只看新数据，或先 `serial clear` 彻底
+清空（bus ≥ 0.4.0；旧后端只推本地游标并在 stderr 说明缓存未释放）。
 
 **后端录制 vs 客户端落盘**：
 
@@ -616,6 +623,7 @@ Commander 能做的事更多，但有几条硬规则（都是实测踩出来的�
 | 写法 | 结果 |
 |------|------|
 | `read32 0x08000000 4` | ✅ 长度是**字节数**，必须是宽度 4 的倍数；`read32 ... 2` 报 `length (2) is not aligned to width (4)` |
+| `read32 0x40021000 64` | ✅ 一次读**一段连续区域**（64 字节 = 16 个寄存器），不必逐个地址调用 |
 | `read8 0x20000524 16` | ✅ 宽度 1 时长度任意 |
 | `find 0x20000524 65536 104 101 108` | ✅ BYTE 参数用**十进制或 `0x` 前缀**；`6c` 会报 `invalid argument '6c'` |
 | `read16 0x20000524+510 2` | ❌ 不支持地址算术，先自己算成 `0x20000722` |
@@ -672,6 +680,12 @@ omni device custom .\G32F463.FLM --part-number MYCHIP --flash-base 0x08000000 `
 ```powershell
 # 一个进程执行多条 Commander 命令（开销≈单条）
 omni commander shell --command "read32 0x40021014 4; reg pc; read32 0x08000000 4"
+
+# 一条命令读一段连续寄存器区（LEN 为字节数，16 个寄存器一次返回）
+omni commander exec read32 0x40021000 64
+
+# 多个不连续地址：写成一行一条的文件，交给后端批量执行（失败不中断，逐条有输出）
+omni commander exec run_batch .\regs.txt
 
 # 长命令/僵死命令的出口
 omni commander cancel
@@ -732,6 +746,7 @@ try { ... } finally {
 | `omni config` 报“工程包含多个目标板” | 工程有多个 `boards/<target>` | 加 `-b/--board` |
 | PowerShell 终端里中文乱码 | CLI 管道输出已是 UTF-8，但控制台按 cp936 解码 | 先 `chcp 65001`（或 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`）；脚本用 `subprocess(encoding="utf-8")` |
 | `serial read` 每次都把历史重放一遍 | `--since` 默认 0 = 从最旧数据开始 | 已改为**游标记忆**（默认续读上次位置）；要历史用 `--since 0` |
+| `serial read` 回了一大段旧日志，像刚收到的 | 缓冲被灌满后游标被覆盖，`read` 从最旧可用数据返回（有 `lost` 警告但不显眼） | 用 `serial read --latest` 只看新数据；或 `serial clear` 清空缓冲（bus ≥ 0.4.0，旧后端只推本地游标并提示） |
 | `serial read --wait` 等不到刚发的响应 | 改成「从当前末尾等新数据」后，响应可能比命令启动更快 | 已改为游标记忆，两者兼顾；若仍空，确认 `status` 里 `buffered_bytes` 在涨 |
 | `net read` 报 `session_reset` 警告 | 后端重启后 seq 从 1 重新编号 | 正常；会从最旧数据重读，游标自动纠正 |
 | `net tcp-client connect` 报「已连接」但发不出去 | 旧连接还占着（连的是上一个目标） | 先 `net tcp-client disconnect` 再 connect |
@@ -757,6 +772,7 @@ try { ... } finally {
 | `flash program` 报 `Target is not connected`，但 `probe status` 显示 connected | 探针被其它工具（JLink.exe/Keil）占用过后，后端记录的连接已失效；两处状态来源不同 | `probe disconnect <uid>` 再 `probe connect <uid> -t <part> -f 1000000`；错误信息本身不会提示这一步 |
 | `net ping` 全丢包但设备正常 | 目标被 `debug halt`/`probe connect`（默认 halt）停住了 | `omni debug run` 后重试；0.40.0 起 ping 全丢包会提示先看 `debug status` |
 | `debug status` 报 `Memory transfer fault @ 0xe000edf0`（DHCSR 读不出） | J-Link 在 1 MHz 下长时间 halt/run 反复操作后连接退化：同一会话里先能读，几次 halt 后开始 fault，随后 `flash`/`debug` 全失败 | `probe disconnect` + `probe connect -f 1000000` 通常恢复；反复出现就降到 `-f 500000`；仍不行 replug 探针。抓 RTT 期间尽量少 halt |
+| `commander exec` / `flash` 报 `[Errno 5] Input/Output Error`，而 `probe list` 仍显示 connected | USB 链路已断但 pyOCD session 仍 `is_open`，状态与 `session_healthy()` 都发现不了。link 0.5.1 起会把状态标成 `error`，并在错误文本里附恢复命令 | `omni probe connect <uid> -t <型号> --force` 原地重连即可恢复，不必重启后端或拔插；旧后端只能 `backend stop link` + `backend start link` 后重新 connect |
 | 设备与探针同时从系统里消失（`probe list` 为空、`usbipd` 里没有 C251） | 频繁复位/重枚举把 xHCI root hub 弄挂，或 hub 掉电 | 先 `pnputil /scan-devices`（需管理员）；不行就重插 USB 线/换口，必要时重启主机 |
 | `backend start` 打印"已启动"但随后 `backend status` 显示未运行 | 0.40.0 及更早只等握手行（打印在 bind 之前）；0.41.0 起会在握手后再确认 3 s 存活并附后端日志尾部报错 | 若仍失败，看 `.backend.log` 尾部的 bind/依赖错误；在 DSH 等作业对象里，CLI 拉起的后端会随命令结束被回收，改用常驻后台启动 |
 | 改 `omni/**/Kconfig` 后 `omni build` 仍用旧配置 | 0.46.0 之前没有把 Kconfig 挂进 `CMAKE_CONFIGURE_DEPENDS` | 0.46.0 起 `config generate` 会写 `kconfig_sources.txt`，构建目录自动重配；清单缺失（旧 CLI）会告警并退回遍历 |
