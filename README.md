@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.58.0**（`serial` 增加 `read --latest` 与 `clear`，清空后端接收缓冲）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.59.0**（`usb hid read` 批量/流式读、`usb cdc stress`、内置回归用例、`rtt scan` 等）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -357,10 +357,31 @@ omni net tcp-client auto-send stop        # 返回发送/失败计数
 不需要启动抓包；查询失败或使用旧后端时，CLI 回退到正在运行的实时抓包描述符映射。
 同一 hub 上有多个相同 VID/PID 且没有可匹配的 USB 序列号时，回退结果显示逗号分隔的候选地址。
 
+USB 请求与回归用例（bus ≥ 0.5.0）：
+
+- `usb hid list/open` 支持 `--interface` / `--usage-page` / `--usage` / `--collection`
+  （复合设备按 `mi_XX`、`colXX` 选接口/集合）；`usb cdc list` 显示接口号。
+- `usb hid read` 默认走**一次往返批量读**（`/read-batch`），`--count N` 打印速率汇总
+  （≤20 份仍逐份 hexdump）；`--follow --duration S` 连续读，`--json` 时逐行输出 JSONL，
+  `--out` 追加原始字节。旧 bus 没有该路由时自动回退逐报告读取。
+- `usb cdc stress` 做批量写读回环压测（`--size` / `--count` / `--pattern` / `--seed`），
+  输出吞吐与不一致次数。
+- `usb test list` 列出内置用例（`enumeration` / `msc-flow` / `cdc-echo` /
+  `cdc-throughput` / `hid-report-rate`），`usb test run --case NAME --set K=V` 直接执行；
+  自定义用例格式用 `usb test list --schema`。
+- `usb capture transfers --from-time/--to-time` 按时间区间过滤：支持 ISO、epoch 秒和
+  相对秒（`1.5s` / `500ms` / `2m`，以抓包里最早一条传输为基准）。
+- `usb capture start` 回显实际选中的 root hub；`capture stop` 在零流量时提示换 hub、
+  先 start 再插拔，或 `capture bind` 固定 hub。
+
 ```powershell
 omni usb list
 omni usb capture start --devices 47
 omni usb capture transfers --follow --bus 2 --device 47
+omni usb capture transfers --from-time 1.5s --to-time 2m
+omni usb hid read --count 1000
+omni usb cdc stress --size 4096 --count 500
+omni usb test run --case enumeration --set pcap=captures\enum.pcap
 ```
 
 ### `system` — 系统信息
@@ -996,6 +1017,9 @@ omni monitor stop
 >
 > ℹ️ 采样数据落盘后 `read/export` 可跨会话读取；后端在读取前会 flush 当前文件，
 > 因此采样进行中也能看到最新样本。
+>
+> ℹ️ SWD 采样在目标进入 WFI/低功耗时可能一直读到 0；`monitor start --transport swd`
+> 会提示改用 `--transport rtt`（固件需周期刷新变量）或先 `monitor device halt`。
 
 ### `device` — 设备应用库
 
@@ -1031,6 +1055,7 @@ omni device delete MYCHIP -y
 | --- | --- |
 | `status` | 查询 RTT 会话状态（含上行缓存统计：`buffered_bytes` / `next_seq` / `dropped_bytes`） |
 | `start` | 启动 RTT 会话（`--address` / `--size` 指定控制块搜索范围，`--up-channel` / `--down-channel` 选通道） |
+| `scan` | 扫描目标 RAM 里的 RTT 控制块候选（不启动会话）；多候选时用 `start --address` 选当前固件 |
 | `stop` | 停止 RTT 会话（已缓存的上行数据仍可读取） |
 | `channels` | 列出 up/down 通道 |
 | `read` | **读取上行数据**：一次性读取当前缓存，或 `--follow` 持续跟踪 |
@@ -1067,6 +1092,7 @@ REST 与 CLI 都从这份缓存增量读取，因此：
   写到 stderr。`--follow --json` 在“只有警告、暂无数据”时也会输出一行带 `warning` 的对象。
 
 ```powershell
+omni rtt scan --uid 852001270                 # 多候选时先看控制块地址
 omni rtt start --uid 852001270
 omni rtt read --uid 852001270                 # 打印当前已缓存日志
 omni rtt read --uid 852001270 --follow        # 持续跟踪（Ctrl+C 退出）

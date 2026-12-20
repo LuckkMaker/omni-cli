@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.58.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、离线 pcap 与真机回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.59.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,10 +23,10 @@ description: "用 omni CLI（omni-cli 0.58.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.58.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.59.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
-| 后端版本基线 | link `0.5.0` / bus `0.3.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
+| 后端版本基线 | link `0.5.2` / bus `0.5.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
 | 后端接入 | 常驻 `omni backend start [link\|bus]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
 | Python | 3.11（技能脚本只用标准库，`python` 在 PATH 即可） |
 | 探针 | SEGGER J-Link Compact PLUS（UID `852001270`）；Geehy CMSIS-DAP（DAPLink，`VID_314B&PID_0101`） |
@@ -120,11 +120,12 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 | RTT | `rtt start\|stop\|status\|channels\|read\|send\|device run\|halt\|status\|reset` |
 | Commander | `commander exec <cmd...>`、`commander shell --command "a; b"`、`commander reset\|cancel` |
 | 调试 | `debug status\|halt\|run\|step\|reset\|run-to-cursor`、`elf load\|info`、`src files\|line\|content\|search\|symbol`、`bp add\|list\|del\|enable\|disable\|clear`、`regs`、`mem read\|resolve\|usage`、`stack\|locals`、`disasm`、`functions`、`callgraph`、`hover`、`watch eval\|set`、`periph list\|regs\|nvic\|scb\|systick`、`session list\|save\|load\|del` |
+| RTT | `rtt status\|scan\|start\|stop\|channels\|read\|send\|device run\|halt\|reset\|status` |
 | Monitor | `monitor status\|elf load\|symbols\|var add\|start\|read\|export` |
 | RTOS | `rtos status\|list\|show\|follow`（需目标已暂停 + 已加载 ELF；`--rtos auto\|freertos\|rtx5\|threadx\|zephyr\|argon`；`list --stack` 读 FreeRTOS 栈剩余） |
 | 串口（bus） | `serial ports\|open\|close\|status\|send\|read\|update`、`serial record start\|stop\|status`、`serial auto-send start\|stop\|update` |
 | 网络（bus） | `net interfaces\|ping`、`net tcp-server start\|stop\|status\|send\|kick\|echo\|auto-send`、`net tcp-client connect\|disconnect\|status\|send\|auto-send`、`net udp start\|stop\|status\|send\|echo\|auto-send`、`net read`、`net tftp server-start\|server-stop\|server-status\|server-files\|get\|put` |
-| USB（bus） | `usb doctor`、`usb list`、`usb capture start\|stop\|status\|transfers\|detail\|devices\|open\|save`、`usb desc parse\|validate\|build\|emit\|template\|from-capture`、`usb winusb list\|info\|open\|control\|read\|write\|pipe\|echo\|close`、`usb hid list\|open\|read\|write\|feature\|close`、`usb cdc list\|open\|send\|read\|break\|close`、`usb test run\|list` |
+| USB（bus） | `usb doctor`、`usb list`、`usb capture start\|stop\|status\|transfers\|detail\|devices\|open\|save`、`usb desc parse\|validate\|build\|emit\|template\|from-capture`、`usb winusb list\|info\|open\|control\|read\|write\|pipe\|echo\|close`、`usb hid list\|open\|read\|write\|feature\|close`、`usb cdc list\|open\|send\|read\|break\|stress\|close`、`usb test run\|list` |
 | 文件（后端解析） | `file info <bin/hex/elf>` |
 
 **本地类（不需要后端、不需要探针）**：
@@ -405,9 +406,12 @@ omni usb winusb pipe  --pipe 0x81 --reset
 
 # HID：报告级
 omni usb hid list --vid 0xC251
-omni usb hid open --vid 0xC251 --pid 0x0001
+omni usb hid list --vid 0xC251 --usage-page 0x0001 --collection 0
+omni usb hid open --vid 0xC251 --pid 0x0001 --interface 1
 omni usb hid write --report-id 1 --data "01 02 03"
 omni usb hid read  --length 64 --count 1 --timeout-ms 500
+omni usb hid read  --count 1000                 # 批量读，打印 rateHz
+omni usb hid read  --follow --duration 5 --json # JSONL，每批一行
 omni usb hid feature --get --report-id 2
 
 # CDC：复用串口后端
@@ -416,6 +420,7 @@ omni usb cdc open --port COM73
 omni usb cdc send --text "hello omni"
 omni usb cdc read --hex --wait 500
 omni usb cdc break --duration-ms 100
+omni usb cdc stress --size 4096 --count 500     # 吞吐 + 一致性
 ```
 
 `--capture` 可在 `winusb control/echo` 上同时启停 USBPcap，并核对本次请求产生的 URB
@@ -443,14 +448,20 @@ omni usb cdc break --duration-ms 100
 ```
 
 ```powershell
-omni usb test list
+omni usb test list                               # 内置用例与变量（* 必填）
+omni usb test run --case enumeration --set pcap=captures\enum.pcap
+omni usb test run --case cdc-echo --set port=COM73 --set count=500
+omni usb test run --case hid-report-rate --set vid=0xC251 --set pid=0x0001
 omni usb test run --file winusb-echo-smoke.json --junit report.xml
 omni usb test run --file case.json --keep-going      # 默认失败即停
+omni usb test list --schema                          # 自定义用例格式
 ```
 
 `device.channel` 取 `winusb` / `hid` / `cdc`；动作支持
-`open/control/write/read/echo/close`，返回值断言支持
-`ok/length/minLength/hex/hexStartsWith/mismatches/bytesWritten`。
+`open/control/write/read/readBatch/echo/close`，返回值断言支持
+`ok/length/minLength/hex/hexStartsWith/mismatches/bytesWritten/iterations/count/minCount/minRateHz`。
+内置用例：`enumeration` / `msc-flow`（离线 pcap）、`cdc-echo` / `cdc-throughput` /
+`hid-report-rate`（真机）。
 样例在 `omni-backend/docs/examples/usb/`。
 
 > 实测（STM32F407IG）：`usbd_winusb` 的 echo 64B×100 约 100–235 KiB/s；
@@ -501,6 +512,10 @@ omni usb test run --file case.json --keep-going      # 默认失败即停
   omni debug mem resolve "_SEGGER_RTT" --json     # {address, size}
   omni rtt start --address 0x20010020
   ```
+
+- 多份固件/旧 app 的控制块可能同时留在 SRAM 里：先 `omni rtt scan` 看候选
+  （地址 / up / down / ELF 匹配），再用 `rtt start --address 0x...` 选中当前固件。
+  `scan` 只短暂 halt 目标，不启动会话。
 
 - **地址会随链接布局变化**。fatfs 例程把 RAM 盘改成 `.bss.noinit` 后，`_SEGGER_RTT` 从
   `0x20000020` 移到 `0x20010020`；写死地址就会读到旧内容或找不到控制块。

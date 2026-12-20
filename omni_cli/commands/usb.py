@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import settings
-from ..client import ApiClient
+from ..client import ApiClient, ApiError
 from ..formatting import (
     ctx_error,
     display_width,
@@ -54,6 +54,7 @@ _HINTS = {
     "winusb_open_failed": "WinUSB 接口打开失败：设备可能被 Keil/厂商工具占用，或驱动未绑定。",
     "winusb_transfer_failed": "传输失败：检查端点地址、包长、设备是否处于配置状态。",
     "winusb_invalid": "参数无效：检查 hex 数据与长度。",
+    "case_missing": "旧 bus 不支持 --case：升级 OMNI Bus ≥0.5.0，或改用 --file 用例。",
 }
 
 _TRANSFER_HEADERS = ["ID", "时间", "Δ", "设备", "端点", "Phase", "长度", "状态", "数据", "描述"]
@@ -466,10 +467,11 @@ def _capture_start(c: ApiClient, args):
     data = c.post("/api/usb/capture/start", payload)
     if not data.get("success", True):
         return _failure(data, "开始捕获失败")
+    actual = data.get("deviceId") or device
     finish(
         args,
         data,
-        f"已开始捕获 {device}\n抓包文件: {data.get('capturePath') or '-'}\n"
+        f"已开始捕获 {actual}\n抓包文件: {data.get('capturePath') or '-'}\n"
         "提示: 建议先开始捕获再插拔目标设备，这样能抓到完整枚举。",
     )
     return 0
@@ -480,6 +482,15 @@ def _capture_stop(c: ApiClient, args):
     if not data.get("success", True):
         return _failure(data, "停止捕获失败")
     totals = data.get("totals") or {}
+    if not totals.get("transfers"):
+        print(
+            "警告: 本次捕获没有解析到任何 USB 传输。\n"
+            "  目标可能挂在另一个 root hub：先 `omni usb capture bind --device USBPcap2`"
+            "（或 `capture start --device USBPcap2`）。\n"
+            "  也可能是在 start 之前就已完成枚举：stop 后再 start，然后重新插拔设备。\n"
+            "  用 `omni usb capture devices` / `omni usb capture start` 确认抓的是哪个 hub。",
+            file=sys.stderr,
+        )
     finish(
         args,
         data,
@@ -543,10 +554,66 @@ def _capture_status(c: ApiClient, args):
     return 0
 
 
-def _transfer_query(args, after_id: int | None) -> str:
+def _earliest_ts(c: ApiClient) -> float | None:
+    """抓包里最早一条传输的时间（epoch 秒），作为相对时间的基准。"""
+    page = c.get("/api/usb/transfers?limit=1&after_id=0")
+    items = page.get("items") or []
+    if not items:
+        return None
+    try:
+        value = float(items[0].get("ts"))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _parse_capture_time(text: str, base: float | None) -> float:
+    """解析 ``--from-time/--to-time``：ISO / epoch 秒 / 相对秒（1.5s、500ms、2m）。"""
+    raw = str(text).strip()
+    if not raw:
+        raise ValueError("时间不能为空")
+    lower = raw.lower()
+    for suffix, scale in (("ms", 0.001), ("s", 1.0), ("m", 60.0)):
+        if lower.endswith(suffix):
+            try:
+                amount = float(lower[: -len(suffix)])
+            except ValueError:
+                break
+            if base is None:
+                raise ValueError(
+                    f"相对时间 {text!r} 需要抓包里已有传输；换用 ISO 时间或先抓包"
+                )
+            return base + amount * scale
+    try:
+        value = float(raw)
+    except ValueError:
+        pass
+    else:
+        if value >= 1_000_000_000:
+            return value
+        if base is None:
+            raise ValueError(
+                f"相对时间 {text!r} 需要抓包里已有传输；换用 ISO 时间或先抓包"
+            )
+        return base + value
+    try:
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        raise ValueError(
+            f"无法解析时间 {text!r}：支持 ISO（2026-12-20T10:00:00）、"
+            "epoch 秒或相对秒（1.5s / 500ms / 2m）"
+        ) from None
+
+
+def _transfer_query(args, after_id: int | None, from_ts: float | None = None,
+                    to_ts: float | None = None) -> str:
     parts = [f"limit={int(args.limit)}"]
     if after_id is not None:
         parts.append(f"after_id={int(after_id)}")
+    if from_ts is not None:
+        parts.append(f"fromTime={from_ts:.6f}")
+    if to_ts is not None:
+        parts.append(f"toTime={to_ts:.6f}")
     if getattr(args, "type", None):
         parts.append("type=" + args.type)
     if getattr(args, "dir", None):
@@ -622,8 +689,23 @@ def _empty_transfers_hint(c: ApiClient, args) -> str:
 
 
 def _capture_transfers(c: ApiClient, args):
+    from_ts = to_ts = None
+    if getattr(args, "from_time", None) or getattr(args, "to_time", None):
+        base = _earliest_ts(c)
+        try:
+            if args.from_time:
+                from_ts = _parse_capture_time(args.from_time, base)
+            if args.to_time:
+                to_ts = _parse_capture_time(args.to_time, base)
+        except ValueError as exc:
+            return ctx_error(str(exc))
+        if from_ts is not None and to_ts is not None and from_ts > to_ts:
+            return ctx_error("--from-time 不能晚于 --to-time")
+
     if not args.follow:
-        data = c.get(f"/api/usb/transfers?{_transfer_query(args, args.since)}")
+        data = c.get(
+            f"/api/usb/transfers?{_transfer_query(args, args.since, from_ts, to_ts)}"
+        )
         items = data.get("items") or []
         if args.json_:
             finish(args, data, "")
@@ -667,7 +749,9 @@ def _capture_transfers(c: ApiClient, args):
     waited_hint = False
     try:
         while True:
-            data = c.get(f"/api/usb/transfers?{_transfer_query(args, cursor)}")
+            data = c.get(
+                f"/api/usb/transfers?{_transfer_query(args, cursor, from_ts, to_ts)}"
+            )
             items = data.get("items") or []
             if items:
                 if args.json_:
@@ -1254,22 +1338,48 @@ def _desc_from_capture(c: ApiClient, args):
     return 0
 
 
+def _parse_case_vars(items: list[str] | None) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"--set 需要 K=V 形式：{item}")
+        key, value = item.split("=", 1)
+        if not key.strip():
+            raise ValueError(f"--set 的变量名不能为空：{item}")
+        values[key.strip()] = value
+    return values
+
+
 def _test_run(c: ApiClient, args):
-    try:
-        case = _load_json(args.file)
-    except ValueError as exc:
-        return ctx_error(str(exc))
+    if getattr(args, "case_name", None):
+        try:
+            variables = _parse_case_vars(args.set)
+        except ValueError as exc:
+            return ctx_error(str(exc))
+        payload = {
+            "builtin": args.case_name,
+            "vars": variables,
+            "junit": bool(args.junit),
+            "stopOnFailure": not args.keep_going,
+        }
+    else:
+        if not args.file:
+            return ctx_error("需要 --file 用例文件，或 --case 内置用例名")
+        try:
+            case = _load_json(args.file)
+        except ValueError as exc:
+            return ctx_error(str(exc))
 
-    # pcap 相对路径按用例文件所在目录解析，避免依赖调用者的 cwd
-    pcap = case.get("pcap")
-    if pcap and not Path(str(pcap)).is_absolute():
-        case["pcap"] = str((Path(args.file).resolve().parent / str(pcap)).resolve())
+        # pcap 相对路径按用例文件所在目录解析，避免依赖调用者的 cwd
+        pcap = case.get("pcap")
+        if pcap and not Path(str(pcap)).is_absolute():
+            case["pcap"] = str((Path(args.file).resolve().parent / str(pcap)).resolve())
 
-    payload = {
-        "case": case,
-        "junit": bool(args.junit),
-        "stopOnFailure": not args.keep_going,
-    }
+        payload = {
+            "case": case,
+            "junit": bool(args.junit),
+            "stopOnFailure": not args.keep_going,
+        }
     data = c.post("/api/usb/test/run", payload)
     if not data.get("success", True):
         return _failure(data, "用例执行失败")
@@ -1305,18 +1415,61 @@ def _test_run(c: ApiClient, args):
 
 
 def _test_list(c: ApiClient, args):
-    data = c.get("/api/usb/test/schema")
-    example = data.get("example") or {}
+    schema_data = c.get("/api/usb/test/schema")
+    if getattr(args, "schema", False):
+        example = schema_data.get("example") or {}
+        finish(
+            args,
+            schema_data,
+            "用例格式（离线 pcap 断言 / 真机动作）:\n"
+            + json.dumps(example, ensure_ascii=False, indent=2)
+            + "\n\n离线断言: transfers / transfer / device / errors / descriptor\n"
+            "真机动作: open / control / write / read / readBatch / echo / close（"
+            "device.channel = winusb | hid | cdc）\n"
+            "动作返回值断言: ok / length / minLength / hex / hexStartsWith / mismatches / "
+            "bytesWritten / iterations / count / minCount / minRateHz\n"
+            "Example: omni usb test run --file case.json --junit report.xml",
+        )
+        return 0
+
+    try:
+        data = c.get("/api/usb/test/cases")
+    except ApiError as exc:
+        if exc.status != 404:
+            raise
+        finish(
+            args,
+            {"success": True, "cases": []},
+            "当前 bus 后端没有内置用例接口（需要 ≥0.5.0）；"
+            "自定义用例用 `omni usb test list --schema` 查看格式。",
+        )
+        return 0
+    cases = data.get("cases") or []
+    if args.json_:
+        finish(args, data, "")
+        return 0
+    if not cases:
+        finish(
+            args,
+            data,
+            "后端没有返回内置用例（升级 OMNI Bus 后端后可用）；"
+            "自定义用例格式用 `omni usb test list --schema`。",
+        )
+        return 0
+    rows = []
+    for item in cases:
+        variables = ", ".join(
+            f"{var.get('name')}{'*' if var.get('required') else ''}"
+            for var in item.get("vars") or []
+        )
+        rows.append([item.get("name"), item.get("kind") or "-", item.get("summary"), variables])
     finish(
         args,
         data,
-        "用例格式（离线 pcap 断言 / 真机动作）:\n"
-        + json.dumps(example, ensure_ascii=False, indent=2)
-        + "\n\n离线断言: transfers / transfer / device / errors / descriptor\n"
-        "真机动作: open / control / write / read / echo / close（"
-        "device.channel = winusb | hid | cdc）\n"
-        "动作返回值断言: ok / length / minLength / hex / hexStartsWith / mismatches / bytesWritten\n"
-        "Example: omni usb test run --file case.json --junit report.xml",
+        "内置用例（变量带 * 为必填）:\n"
+        + render_table(["名称", "类型", "说明", "变量"], rows)
+        + "\n\nExample: omni usb test run --case enumeration --set pcap=captures/enum.pcap\n"
+        "         omni usb test list --schema   # 自定义用例格式",
     )
     return 0
 
@@ -1341,11 +1494,12 @@ def _cdc_list(c: ApiClient, args):
             item.get("device"),
             item.get("description"),
             f"{item.get('vid') or '-'}:{item.get('pid') or '-'}",
+            "-" if item.get("interface") is None else str(item["interface"]),
             item.get("manufacturer") or "-",
         ]
         for item in ports
     ]
-    print_table(["端口", "描述", "VID:PID", "厂商"], rows)
+    print_table(["端口", "描述", "VID:PID", "接口", "厂商"], rows)
     return 0
 
 
@@ -1451,6 +1605,34 @@ def _cdc_break(c: ApiClient, args):
     return 0
 
 
+def _cdc_stress(c: ApiClient, args):
+    if args.size <= 0 or args.count <= 0:
+        return ctx_error("--size 与 --count 必须大于 0")
+    data = c.post(
+        "/api/serial/echo",
+        {
+            "connection_id": args.id,
+            "size": args.size,
+            "count": args.count,
+            "pattern": args.pattern,
+            "seed": args.seed,
+            "timeout_ms": args.timeout_ms,
+        },
+    )
+    if not data.get("success", True):
+        return _failure(data, "CDC 回环压测失败")
+    text = (
+        f"CDC 回环: {data.get('iterations')} 次 × {data.get('size')} 字节，"
+        f"耗时 {data.get('durationMs')} ms\n"
+        f"吞吐: {data.get('throughputKiBs')} KiB/s（每方向 {data.get('bytesEachWay')} 字节）\n"
+        f"不一致: {data.get('mismatches')} 次"
+    )
+    if data.get("firstError"):
+        text += f"\n首次错误: {data.get('firstError')}"
+    finish(args, data, text)
+    return 0 if not data.get("mismatches") else 1
+
+
 def _cdc_status(c: ApiClient, args):
     data = c.get(f"/api/serial/status?connection_id={args.id}")
     if args.json_:
@@ -1498,6 +1680,19 @@ def _hid_list(c: ApiClient, args):
         devices = [item for item in devices if item.get("vid", "").lower() == args.vid.lower()]
     if args.pid:
         devices = [item for item in devices if item.get("pid", "").lower() == args.pid.lower()]
+    if getattr(args, "hid_interface", None) is not None:
+        devices = [item for item in devices if item.get("interface") == args.hid_interface]
+    if getattr(args, "usage_page", None):
+        try:
+            page = int(str(args.usage_page), 0)
+        except ValueError:
+            return ctx_error(f"--usage-page 需要数字（如 0x0001）：{args.usage_page}")
+        devices = [
+            item for item in devices
+            if int(str(item.get("usagePage") or "0"), 0) == page
+        ]
+    if getattr(args, "collection", None) is not None:
+        devices = [item for item in devices if item.get("collection") == args.collection]
     if args.json_:
         finish(args, {"devices": devices}, "")
         return 0
@@ -1509,6 +1704,8 @@ def _hid_list(c: ApiClient, args):
             f"{item.get('vid')}:{item.get('pid')}",
             item.get("product") or "-",
             item.get("manufacturer") or "-",
+            "-" if item.get("interface") is None else str(item["interface"]),
+            f"{item.get('usagePage') or '-'}:{item.get('usage') or '-'}",
             str(item.get("inputReportLength") or 0),
             str(item.get("outputReportLength") or 0),
             str(item.get("featureReportLength") or 0),
@@ -1516,7 +1713,10 @@ def _hid_list(c: ApiClient, args):
         ]
         for item in devices
     ]
-    print_table(["VID:PID", "产品", "厂商", "IN", "OUT", "Feature", "序列号"], rows)
+    print_table(
+        ["VID:PID", "产品", "厂商", "接口", "用途", "IN", "OUT", "Feature", "序列号"],
+        rows,
+    )
     return 0
 
 
@@ -1524,6 +1724,13 @@ def _hid_open(c: ApiClient, args):
     try:
         vid = _as_number(args.vid, "--vid")
         pid = _as_number(args.pid, "--pid")
+        usage_page = (
+            _as_number(args.usage_page, "--usage-page")
+            if getattr(args, "usage_page", None) else None
+        )
+        usage = (
+            _as_number(args.usage, "--usage") if getattr(args, "usage", None) else None
+        )
     except ValueError as exc:
         return ctx_error(str(exc))
     payload = {
@@ -1532,6 +1739,10 @@ def _hid_open(c: ApiClient, args):
         "pid": pid,
         "serial": args.serial,
         "path": args.path,
+        "interface": getattr(args, "hid_interface", None),
+        "usage_page": usage_page,
+        "usage": usage,
+        "collection": getattr(args, "collection", None),
         "timeout_ms": args.timeout_ms,
     }
     data = c.post("/api/usb/hid/open", payload)
@@ -1543,6 +1754,8 @@ def _hid_open(c: ApiClient, args):
         data,
         f"HID 已打开 {device.get('vid')}:{device.get('pid')} "
         f"{device.get('product') or ''}（实例 {args.id}）\n"
+        f"接口: {device.get('interface') if device.get('interface') is not None else '-'}"
+        f"  用途: {device.get('usagePage') or '-'}:{device.get('usage') or '-'}\n"
         f"报告长度: IN {device.get('inputReportLength')} / "
         f"OUT {device.get('outputReportLength')} / "
         f"Feature {device.get('featureReportLength')}",
@@ -1550,46 +1763,146 @@ def _hid_open(c: ApiClient, args):
     return 0
 
 
+def _hid_batch(c: ApiClient, args, count: int) -> dict:
+    """一次批量读；后端没有 /read-batch（404）时回退逐报告，保持旧后端可用。"""
+    try:
+        batch = c.post(
+            "/api/usb/hid/read-batch",
+            {
+                "id": args.id,
+                "count": count,
+                "length": args.length,
+                "timeout_ms": args.timeout_ms,
+            },
+        )
+    except ApiError as exc:
+        if exc.status != 404:
+            raise
+        batch = None
+    if batch is not None:
+        return batch
+    reports: list[dict] = []
+    started = time.perf_counter_ns()
+    for _ in range(count):
+        data = c.post(
+            "/api/usb/hid/read",
+            {"id": args.id, "length": args.length, "timeout_ms": args.timeout_ms},
+        )
+        if not data.get("success", True):
+            return data
+        raw = data.get("dataHex") or ""
+        reports.append(
+            {
+                "dataHex": raw,
+                "length": data.get("length") or 0,
+                "tUs": (time.perf_counter_ns() - started) // 1000,
+            }
+        )
+    duration_us = max(1, (time.perf_counter_ns() - started) // 1000)
+    return {
+        "success": True,
+        "reports": reports,
+        "count": len(reports),
+        "bytes": sum(int(item.get("length") or 0) for item in reports),
+        "durationUs": duration_us,
+        "rateHz": round(len(reports) / duration_us * 1_000_000, 1),
+        "timeouts": 0,
+    }
+
+
 def _hid_read(c: ApiClient, args):
     if args.count < 0:
         return ctx_error("--count 不能为负数")
-    reports: list[dict] = []
     out_file = None
     if args.out:
         try:
             out_file = open(args.out, "ab")
         except OSError as exc:
             return ctx_error(f"无法写入 {args.out}：{exc}")
+
+    def _flush(reports: list[dict]) -> None:
+        if out_file is None:
+            return
+        for item in reports:
+            out_file.write(bytes.fromhex((item.get("dataHex") or "").replace(" ", "")))
+        out_file.flush()
+
     try:
-        for index in range(args.count):
-            data = c.post(
-                "/api/usb/hid/read",
-                {
-                    "id": args.id,
-                    "length": args.length,
-                    "timeout_ms": args.timeout_ms,
-                },
-            )
-            if not data.get("success", True):
-                return _failure(data, f"第 {index + 1} 次读取失败")
-            raw = bytes.fromhex((data.get("dataHex") or "").replace(" ", ""))
-            if out_file is not None:
-                out_file.write(raw)
-                out_file.flush()
-            reports.append(data)
-            if not args.json_ and not args.quiet:
-                print(f"#{index + 1}  {len(raw)} 字节")
-                if raw:
-                    print(hexdump(raw))
+        if not args.follow:
+            if args.count == 0:
+                if args.json_:
+                    finish(args, {"success": True, "reports": [], "count": 0}, "")
+                return 0
+            batch = _hid_batch(c, args, args.count)
+            if not batch.get("success", True):
+                return _failure(batch, "读取失败")
+            reports = batch.get("reports") or []
+            _flush(reports)
+            if args.json_:
+                finish(args, batch, "")
+            elif not args.quiet:
+                if args.count > 20 or not reports:
+                    if reports:
+                        print(
+                            f"{batch.get('count', len(reports))} 份报告，"
+                            f"{batch.get('bytes', 0)} 字节，"
+                            f"{batch.get('durationUs', 0) / 1000:.1f} ms，"
+                            f"{batch.get('rateHz', 0)} Hz"
+                            + (f"（超时 {batch['timeouts']} 次）"
+                               if batch.get("timeouts") else "")
+                        )
+                    else:
+                        print("没有读到报告。")
+                else:
+                    for index, item in enumerate(reports):
+                        raw = bytes.fromhex((item.get("dataHex") or "").replace(" ", ""))
+                        print(f"#{index + 1}  {len(raw)} 字节")
+                        if raw:
+                            print(hexdump(raw))
+            return 0
+
+        # --follow：按批连续读，直到 --duration 到期或 Ctrl+C
+        deadline = time.monotonic() + args.duration if args.duration else None
+        batch_size = min(max(args.count, 64), 1000)
+        seq = 0
+        try:
+            while deadline is None or time.monotonic() < deadline:
+                batch = _hid_batch(c, args, batch_size)
+                if not batch.get("success", True):
+                    return _failure(batch, "读取失败")
+                reports = batch.get("reports") or []
+                _flush(reports)
+                if args.json_ and not args.quiet:
+                    print(
+                        json.dumps(
+                            {
+                                "seq": seq,
+                                "count": batch.get("count", len(reports)),
+                                "bytes": batch.get("bytes", 0),
+                                "durationUs": batch.get("durationUs", 0),
+                                "rateHz": batch.get("rateHz", 0),
+                                "timeouts": batch.get("timeouts", 0),
+                                "reports": reports,
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                elif reports and not args.quiet:
+                    print(
+                        f"{batch.get('count', len(reports))} 份报告，"
+                        f"{batch.get('bytes', 0)} 字节，"
+                        f"{batch.get('rateHz', 0)} Hz"
+                    )
+                seq += len(reports)
+                if not reports and deadline is not None \
+                        and time.monotonic() >= deadline:
+                    break
+        except KeyboardInterrupt:
+            return 0
+        return 0
     finally:
         if out_file is not None:
             out_file.close()
-
-    if args.json_:
-        finish(args, {"reports": reports}, "")
-    elif not reports and not args.quiet:
-        print("没有读到报告。")
-    return 0
 
 
 def _read_payload(args) -> tuple[bytes | None, str]:
@@ -2495,6 +2808,14 @@ def add_parser(sub):
     s.add_argument("--pid", help="按设备 PID 过滤，如 0x0002")
     s.add_argument("--q", help="摘要/设备号文本搜索")
     s.add_argument(
+        "--from-time", metavar="TIME",
+        help="起始时间：ISO（2026-12-20T10:00:00）、epoch 秒或相对秒（1.5s/500ms/2m）",
+    )
+    s.add_argument(
+        "--to-time", metavar="TIME",
+        help="结束时间，格式同 --from-time（闭区间）",
+    )
+    s.add_argument(
         "--data-bytes",
         type=int,
         default=64,
@@ -2626,6 +2947,10 @@ def add_parser(sub):
     s = hs.add_parser("list", parents=[common_parser()], help="列出 HID 设备")
     s.add_argument("--vid", help="按 VID 过滤，如 0xC251")
     s.add_argument("--pid", help="按 PID 过滤，如 0x0001")
+    s.add_argument("--interface", dest="hid_interface", type=int, metavar="N",
+                   help="按复合设备接口号过滤（mi_XX）")
+    s.add_argument("--usage-page", metavar="PAGE", help="按 HID Usage Page 过滤，如 0x0001")
+    s.add_argument("--collection", type=int, metavar="N", help="按 HID 集合号过滤（colXX）")
     s.set_defaults(func=run_command(_hid_list))
 
     s = hs.add_parser("open", parents=[common_parser()], help="打开 HID 设备（独占）")
@@ -2633,15 +2958,35 @@ def add_parser(sub):
     s.add_argument("--pid", required=True, help="PID，如 0x0001")
     s.add_argument("--serial", help="序列号（同型号多设备时区分）")
     s.add_argument("--path", help="设备接口路径（优先于 VID/PID）")
+    s.add_argument("--interface", dest="hid_interface", type=int, metavar="N",
+                   help="复合设备接口号（同 VID/PID 多接口时选择）")
+    s.add_argument("--usage-page", metavar="PAGE", help="HID Usage Page，如 0x0001")
+    s.add_argument("--usage", metavar="USAGE", help="HID Usage，如 0x0006（键盘）")
+    s.add_argument("--collection", type=int, metavar="N", help="HID 集合号（colXX）")
     s.add_argument("--id", default="cli", metavar="ID", help="会话 ID")
     s.add_argument("--timeout-ms", type=int, default=1000, help="报告收发超时（默认 1000）")
     s.set_defaults(func=run_command(_hid_open))
 
-    s = hs.add_parser("read", parents=[common_parser()], help="读取 Input 报告")
+    s = hs.add_parser(
+        "read", parents=[common_parser()],
+        help="读取 Input 报告（默认一次往返批量读）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n"
+               "  omni usb hid read --count 1                 # 读一份并 hexdump\n"
+               "  omni usb hid read --count 1000              # 批量读，打印速率\n"
+               "  omni usb hid read --follow --duration 5     # 连续读 5 秒\n"
+               "  omni usb hid read --follow --json --out raw.bin  # JSONL + 原始字节落盘",
+    )
     s.add_argument("--id", default="cli", metavar="ID")
     s.add_argument("--length", type=int, help="报告长度（默认取设备 InputReportByteLength）")
-    s.add_argument("--count", type=int, default=1, help="读取次数（默认 1）")
+    s.add_argument(
+        "--count", type=int, default=1,
+        help="读取份数（默认 1；--follow 时为单批上限，最小 64）",
+    )
     s.add_argument("--timeout-ms", type=int, default=None, help="单次超时")
+    s.add_argument("--follow", action="store_true", help="连续读取（Ctrl+C 结束）")
+    s.add_argument("--duration", type=float, default=0.0,
+                   help="--follow 持续秒数（默认 0=一直）")
     s.add_argument("--out", metavar="FILE", help="把报告追加写入文件（二进制）")
     s.set_defaults(func=run_command(_hid_read))
 
@@ -2716,6 +3061,26 @@ def add_parser(sub):
     s.add_argument("--id", default="cli", metavar="ID")
     s.set_defaults(func=run_command(_cdc_break))
 
+    s = cs.add_parser(
+        "stress", parents=[common_parser()],
+        help="批量写读回环压测（吞吐 + 数据一致性）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n"
+               "  omni usb cdc stress --size 64 --count 100\n"
+               "  omni usb cdc stress --size 4096 --count 500 --baud 921600\n"
+               "  omni usb cdc stress --pattern random --seed 7 --json",
+    )
+    s.add_argument("--id", default="cli", metavar="ID", help="连接实例 ID")
+    s.add_argument("--size", type=int, default=64, help="每次写入字节数（默认 64）")
+    s.add_argument("--count", type=int, default=100, help="迭代次数（默认 100）")
+    s.add_argument(
+        "--pattern", choices=("increment", "random", "zeros", "aa", "ff"),
+        default="increment", help="回环图样（默认 increment）",
+    )
+    s.add_argument("--seed", type=int, default=0, help="random 图样种子")
+    s.add_argument("--timeout-ms", type=int, default=1000, help="单次回环超时（默认 1000）")
+    s.set_defaults(func=run_command(_cdc_stress))
+
     s = cs.add_parser("status", parents=[common_parser()], help="查询 CDC 状态与接收缓冲")
     s.add_argument("--id", default="cli", metavar="ID")
     s.set_defaults(func=run_command(_cdc_status))
@@ -2728,11 +3093,25 @@ def add_parser(sub):
     t = ps.add_parser("test", help="声明式回归用例")
     ts = t.add_subparsers(dest="usb_test_sub", metavar="<sub>")
 
-    s = ts.add_parser("run", parents=[common_parser()], help="执行用例")
-    s.add_argument("--file", required=True, metavar="FILE", help="用例 JSON")
+    s = ts.add_parser(
+        "run", parents=[common_parser()], help="执行用例（内置用例或自定义 JSON）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n"
+               "  omni usb test run --case enumeration --set pcap=captures/enum.pcap\n"
+               "  omni usb test run --case cdc-echo --set port=COM65 --set count=500\n"
+               "  omni usb test run --file case.json --junit report.xml",
+    )
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--file", metavar="FILE", help="用例 JSON")
+    g.add_argument("--case", dest="case_name", metavar="NAME", help="内置用例名（见 test list）")
+    s.add_argument(
+        "--set", action="append", metavar="K=V",
+        help="内置用例变量，可重复（如 --set pcap=a.pcap --set vid=0x1234）",
+    )
     s.add_argument("--junit", metavar="FILE", help="输出 JUnit XML")
     s.add_argument("--keep-going", action="store_true", help="失败后继续剩余步骤")
     s.set_defaults(func=run_command(_test_run))
 
-    s = ts.add_parser("list", parents=[common_parser()], help="列出内置用例")
+    s = ts.add_parser("list", parents=[common_parser()], help="列出内置用例（--schema 查自定义格式）")
+    s.add_argument("--schema", action="store_true", help="显示自定义用例格式示例")
     s.set_defaults(func=run_command(_test_list))

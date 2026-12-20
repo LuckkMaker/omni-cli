@@ -384,6 +384,11 @@ def _start(c: ApiClient, args):
         finish(args, data, "")
         return 0
     print(f"采样已启动: {args.rate:g} Hz，通道 {args.transport}")
+    if args.transport == "swd":
+        print(
+            "提示: 目标进入 WFI/低功耗（PRIMASK/低功耗模式）时 SWD 采样可能一直读到 0；\n"
+            "  改用 `--transport rtt`（固件需周期刷新变量），或先 `omni monitor device halt` 再采样。"
+        )
     return 0
 
 

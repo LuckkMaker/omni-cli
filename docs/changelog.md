@@ -3,6 +3,35 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.59.0（2026-12-20）
+
+- `usb hid read` 改为**批量读**：一次 HTTP 往返读多份报告（`--count`），返回 `tUs` /
+  `rateHz` / `timeouts`；`--count` > 20 时只打印速率汇总。新增 `--follow --duration`
+  连续读，`--json` 逐行输出 JSONL（含 `seq` / `rateHz` / `reports`），`--out` 追加原始
+  字节。旧 bus 没有 `/read-batch` 时自动回退逐报告读取。
+- `usb hid list/open` 支持 `--interface` / `--usage-page` / `--usage` / `--collection`；
+  `usb cdc list` 增加接口号列（复合设备区分 CDC 接口）。
+- 新增 `usb cdc stress`：批量写读回环压测（`--size` / `--count` / `--pattern` /
+  `--seed`），输出吞吐与不一致次数。
+- `usb test list` 改为列出**内置用例**（`enumeration` / `msc-flow` / `cdc-echo` /
+  `cdc-throughput` / `hid-report-rate`），`usb test run --case NAME --set K=V` 直接执行；
+  自定义用例格式用 `usb test list --schema`。真机用例新增 `readBatch` 动作，`echo`
+  支持 `cdc` 通道。
+- `usb capture transfers` 新增 `--from-time` / `--to-time`：支持 ISO、epoch 秒与相对秒
+  （`1.5s` / `500ms` / `2m`，基准为抓包里最早一条传输）。
+- `usb capture start` 回显实际选中的 root hub；`capture stop` 在零流量时向 stderr 提示
+  换 hub、先 start 再插拔或 `capture bind`。
+- 新增 `omni rtt scan`：调用 `/rtt/scan` 列出控制块候选（地址 / up / down / ELF 匹配），
+  多候选时提示用 `rtt start --address` 选择。
+- `monitor start --transport swd` 成功后提示：目标 WFI/低功耗时 SWD 采样可能为 0，
+  改用 `--transport rtt` 或先 `monitor device halt`。
+- 配套 bus 后端 ≥ **0.5.0**：新增 `POST /api/usb/hid/read-batch`、`GET /api/usb/test/cases`、
+  `POST /api/serial/echo`；`/api/usb/hid/open` 增加 `interface` / `usage_page` / `usage` /
+  `collection`；`/api/usb/transfers` 增加 `fromTime` / `toTime`；`/api/usb/test/run` 支持
+  `builtin` + `vars`。旧后端按缺失字段降级（批量读回退逐报告、内置用例列表为空时提示）。
+- 后端版本基线对齐：`BACKEND_MIN_VERSION` 调整为 link ≥ **0.5.2** / bus ≥ **0.5.0**
+  （`rtt scan` 需要 link 0.5.2，批量读/内置用例需要 bus 0.5.0）；低于基线只提示不阻断。
+
 ## 0.58.0（2026-12-16）
 
 - 新增 `omni serial clear`：清空接收缓冲（`POST /api/serial/clear`），释放后端

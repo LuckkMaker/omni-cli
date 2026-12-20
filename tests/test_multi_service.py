@@ -248,24 +248,24 @@ def test_autoinstall_registry() -> None:
 # ── 7. 后端版本基线 ────────────────────────────────────────────
 def test_backend_version_baseline() -> None:
     print("[7] 后端版本基线")
-    check("bus 0.2.0 低于基线", client.backend_outdated("bus", "0.2.0"))
-    check("bus 0.3.0 达标", not client.backend_outdated("bus", "0.3.0"))
-    check("link 0.4.9 低于基线", client.backend_outdated("link", "0.4.9"))
-    check("link 0.5.0 达标", not client.backend_outdated("link", "0.5.0"))
+    check("bus 0.4.9 低于基线", client.backend_outdated("bus", "0.4.9"))
+    check("bus 0.5.0 达标", not client.backend_outdated("bus", "0.5.0"))
+    check("link 0.5.1 低于基线", client.backend_outdated("link", "0.5.1"))
+    check("link 0.5.2 达标", not client.backend_outdated("link", "0.5.2"))
     check("缺版本不判定", not client.backend_outdated("link", None))
     check("无法解析不判定", not client.backend_outdated("link", "dev"))
 
-    hint = client.version_warning("bus", "0.2.0")
+    hint = client.version_warning("bus", "0.4.9")
     check("低版本提示含服务与基线",
-          bool(hint) and "OMNI Bus" in hint and "0.3.0" in hint, hint or "")
-    check("达标无提示", client.version_warning("bus", "0.3.0") is None)
+          bool(hint) and "OMNI Bus" in hint and "0.5.0" in hint, hint or "")
+    check("达标无提示", client.version_warning("bus", "0.5.0") is None)
 
     state = {
         "service": "bus", "running": True, "hung": False, "pid": 1, "port": 9004,
-        "protocol": 1, "version": "0.2.0", "minVersion": "0.3.0", "outdated": True,
+        "protocol": 1, "version": "0.4.9", "minVersion": "0.5.0", "outdated": True,
     }
     line = backend_cmd._format_state(state)
-    check("status 行内提示低版本", "低于" in line and "0.2.0" in line, line)
+    check("status 行内提示低版本", "低于" in line and "0.4.9" in line, line)
     state["outdated"] = False
     check("达标不附加提示", "低于" not in backend_cmd._format_state(state))
 

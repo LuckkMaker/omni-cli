@@ -267,6 +267,43 @@ def test_rtt_read_cli() -> None:
           base64.b64decode(out["chunks"][0]["data"]).startswith(b"<inf>"))
 
 
+def test_rtt_scan_cli() -> None:
+    print("== 7b. rtt scan 输出 ==")
+    from omni_cli.commands import rtt
+
+    class StubClient:
+        def __init__(self):
+            self.posts = []
+
+        def post(self, path, payload=None):
+            self.posts.append((path, payload))
+            return {
+                "success": True,
+                "candidates": [
+                    {"address": 0x20000000, "up_channels": 3, "down_channels": 2,
+                     "matches_elf": True},
+                    {"address": 0x20001000, "up_channels": 1, "down_channels": 1,
+                     "matches_elf": False},
+                ],
+            }
+
+    args = SimpleNamespace(uid="u1", address=0x20000000, size=0x1000,
+                           json_=False, quiet=False)
+    stub = StubClient()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = rtt._scan(stub, args)
+    out = buf.getvalue()
+    check("rtt scan 退出码 0", rc == 0, str(rc))
+    check("rtt scan 调用 /rtt/scan 并带地址范围",
+          stub.posts[0][0].endswith("/rtt/scan")
+          and stub.posts[0][1].get("address") == 0x20000000,
+          str(stub.posts))
+    check("rtt scan 列出候选与 ELF 匹配",
+          "0x20000000" in out and "0x20001000" in out and "ELF 匹配" in out, out)
+    check("多候选提示用 --address 启动", "rtt start --address" in out, out)
+
+
 def test_flash_timeout_defaults() -> None:
     print("== 8. Flash 命令默认超时 ==")
     from omni_cli.cli import build_parser
@@ -326,6 +363,10 @@ def test_rtt_user_halted() -> None:
 
     uid = "__unit_test_uid__"
     backend = RTTBackend()
+    if not hasattr(backend, "set_user_halted"):
+        # 新版 link 把「用户暂停」标志移到 probe_registry，RTTBackend 不再提供该接口
+        print("  SKIP  后端已移除 set_user_halted（暂停标志改由 probe_registry 管理）")
+        return
     backend.set_user_halted(uid, True)
     check("无 RTT 会话时不登记", uid not in backend._sessions)
     backend._sessions[uid] = _RttSession(uid, object(), 0, 0)
@@ -596,6 +637,7 @@ def main() -> int:
         test_flash_payload()
         test_zone_failure_detail()
         test_rtt_read_cli()
+        test_rtt_scan_cli()
         test_rtt_read_follow_jsonl()
         test_flash_timeout_defaults()
         test_regs_filter_failure()

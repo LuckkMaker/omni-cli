@@ -521,14 +521,43 @@ def main() -> int:
         usb_cmd._test_list,
         StubClient(
             {
+                "/api/usb/test/cases": {
+                    "success": True,
+                    "cases": [
+                        {
+                            "name": "enumeration",
+                            "kind": "offline",
+                            "summary": "离线 pcap：枚举",
+                            "vars": [
+                                {"name": "pcap", "required": True, "default": "", "help": ""}
+                            ],
+                        }
+                    ],
+                },
+                "/api/usb/test/schema": {
+                    "example": {"live": {"name": "winusb-echo-smoke", "steps": []}}
+                },
+            }
+        ),
+        ns(),
+    )
+    check(
+        "test list 显示内置用例",
+        code == 0 and "enumeration" in out and "pcap*" in out,
+        out,
+    )
+    code, out, _ = capture(
+        usb_cmd._test_list,
+        StubClient(
+            {
                 "/api/usb/test/schema": {
                     "example": {"live": {"name": "winusb-echo-smoke", "steps": []}}
                 }
             }
         ),
-        ns(),
+        ns(schema=True),
     )
-    check("test list 显示用例格式", code == 0 and "winusb-echo-smoke" in out, out)
+    check("test list --schema 显示用例格式", code == 0 and "winusb-echo-smoke" in out, out)
 
     # ── 2e. cdc（复用串口后端） ──────────────────────────
     ports = {
@@ -636,16 +665,63 @@ def main() -> int:
         usb_cmd._hid_read,
         StubClient(
             {
-                "/api/usb/hid/read": {
+                "/api/usb/hid/read-batch": {
                     "success": True,
-                    "dataHex": "01 02 03",
-                    "length": 3,
+                    "reports": [
+                        {"dataHex": "01 02 03", "length": 3, "tUs": 120},
+                        {"dataHex": "04 05", "length": 2, "tUs": 240},
+                    ],
+                    "count": 2,
+                    "bytes": 5,
+                    "durationUs": 500,
+                    "rateHz": 4000.0,
+                    "timeouts": 0,
                 }
             }
         ),
-        ns(),
+        ns(count=2),
     )
     check("hid read 显示十六进制", code == 0 and "01 02 03" in out, out)
+
+    # 老后端没有 /read-batch：回退逐报告读取
+    from omni_cli.client import ApiError
+
+    code, out, _ = capture(
+        usb_cmd._hid_read,
+        StubClient(
+            {
+                "/api/usb/hid/read-batch": lambda _path: (_ for _ in ()).throw(
+                    ApiError(404, "Not Found")
+                ),
+                "/api/usb/hid/read": {
+                    "success": True,
+                    "dataHex": "AA BB",
+                    "length": 2,
+                },
+            }
+        ),
+        ns(count=1),
+    )
+    check("hid read 旧后端回退逐报告", code == 0 and "AA BB" in out, out)
+
+    code, out, _ = capture(
+        usb_cmd._hid_read,
+        StubClient(
+            {
+                "/api/usb/hid/read-batch": {
+                    "success": True,
+                    "reports": [{"dataHex": "01", "length": 1, "tUs": 0}] * 30,
+                    "count": 30,
+                    "bytes": 30,
+                    "durationUs": 1000,
+                    "rateHz": 30000.0,
+                    "timeouts": 0,
+                }
+            }
+        ),
+        ns(count=30),
+    )
+    check("hid read 大批量只打印速率汇总", "Hz" in out and out.count("#") == 0, out)
 
     client = StubClient({"/api/usb/hid/write": {"success": True, "bytesWritten": 64}})
     code, out, _ = capture(
@@ -1209,6 +1285,93 @@ def main() -> int:
         query,
     )
 
+    # 时间区间过滤：相对秒以抓包里最早一条传输为基准
+    seen_paths: list[str] = []
+
+    def time_filter(path: str):
+        seen_paths.append(path)
+        if "limit=1&after_id=0" in path:
+            return {"items": [{"ts": 1000.0}], "nextId": 8}
+        return {"items": [], "nextId": 8}
+
+    client = StubClient({"/api/usb/transfers": time_filter})
+    code, _, _ = capture(
+        usb_cmd._capture_transfers, client, ns(from_time="1.5s", to_time="2m")
+    )
+    check(
+        "transfers 相对时间以最早传输为基准",
+        code == 0
+        and any(
+            "fromTime=1001.500000" in path and "toTime=1120.000000" in path
+            for path in seen_paths
+        ),
+        str(seen_paths),
+    )
+    check(
+        "时间解析支持 epoch 与毫秒后缀",
+        usb_cmd._parse_capture_time("1700000000", None) == 1700000000.0
+        and abs(usb_cmd._parse_capture_time("500ms", 10.0) - 10.5) < 1e-9,
+    )
+
+    code, out, err = capture(
+        usb_cmd._capture_stop,
+        StubClient({"/api/usb/capture/stop": {"success": True, "totals": {"transfers": 0}}}),
+        ns(),
+    )
+    check(
+        "stop 零流量时提示换 hub / 重新插拔",
+        code == 0 and "警告" in err and "root hub" in err,
+        err,
+    )
+
+    client = StubClient(
+        {
+            "/api/serial/echo": {
+                "success": True,
+                "iterations": 10,
+                "size": 64,
+                "bytesEachWay": 640,
+                "durationMs": 5.0,
+                "throughputKiBs": 125.0,
+                "mismatches": 0,
+            }
+        }
+    )
+    code, out, _ = capture(
+        usb_cmd._cdc_stress, client, ns(size=64, count=10, timeout_ms=1000)
+    )
+    check(
+        "cdc stress 显示吞吐并传迭代次数",
+        code == 0 and "KiB/s" in out and client.calls[0][2].get("count") == 10,
+        out,
+    )
+
+    client = StubClient(
+        {
+            "/api/usb/test/run": {
+                "success": True,
+                "ok": True,
+                "name": "enumeration",
+                "summary": {"steps": 1, "passed": 1},
+                "durationMs": 1,
+                "steps": [],
+            }
+        }
+    )
+    code, _, _ = capture(
+        usb_cmd._test_run,
+        client,
+        ns(case_name="enumeration", set=["pcap=a.pcap"]),
+    )
+    payload = client.calls[0][2]
+    check(
+        "test run --case 传内置用例与变量",
+        code == 0
+        and payload.get("builtin") == "enumeration"
+        and payload.get("vars") == {"pcap": "a.pcap"},
+        str(payload),
+    )
+
     wide = dict(
         transfer["items"][0],
         dataHex=" ".join(f"{i:02X}" for i in range(64)),
@@ -1221,7 +1384,7 @@ def main() -> int:
         sum(wide_widths) + 2 * (len(wide_widths) - 1) <= 120,
         str(wide_widths),
     )
-    check("窄终端仍按列换行", "\n" in wide_rows[0][7], str(wide_rows[0][7]))
+    check("窄终端仍按列换行", "\n" in wide_rows[0][8], str(wide_rows[0][8]))
     control_item = dict(
         transfer["items"][0],
         type=2,
@@ -1232,23 +1395,23 @@ def main() -> int:
     control_rows = usb_cmd._transfer_rows([control_item], 64, 8)
     check(
         "控制传输拆成 CTL + 数据两行",
-        control_rows[0][4] == "CTL"
-        and control_rows[0][7].startswith("80 06 00 01")
-        and control_rows[1][4] == "IN"
-        and control_rows[1][7].startswith("12 01 00 02"),
+        control_rows[0][5] == "CTL"
+        and control_rows[0][8].startswith("80 06 00 01")
+        and control_rows[1][5] == "IN"
+        and control_rows[1][8].startswith("12 01 00 02"),
         str(control_rows),
     )
     plain_rows = usb_cmd._transfer_rows([control_item], 64, 8, show_setup=False)
     check(
         "--no-setup 只保留数据阶段",
-        len(plain_rows) == 1 and plain_rows[0][4] == "IN",
+        len(plain_rows) == 1 and plain_rows[0][5] == "IN",
         str(plain_rows),
     )
     bulk_item = transfer["items"][0]
     bulk_rows = usb_cmd._transfer_rows([bulk_item], 64, 8)
     check(
         "批量传输不留描述噪音",
-        bulk_rows[0][4] == "IN" and bulk_rows[0][8] == "",
+        bulk_rows[0][5] == "IN" and bulk_rows[0][9] == "",
         str(bulk_rows),
     )
 

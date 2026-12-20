@@ -17,14 +17,18 @@ from ..util import parse_int, resolve_uid
 
 
 def add_parser(sub):
-    p = sub.add_parser("rtt", help="SEGGER RTT（启动/停止会话、读取上行日志、收发数据、内核控制）")
+    p = sub.add_parser(
+        "rtt",
+        help="SEGGER RTT（扫描控制块/启停会话/读取上行日志/收发数据/内核控制）",
+    )
     ps = p.add_subparsers(dest="rtt_sub", metavar="<sub>")
 
     s = ps.add_parser("status", parents=[common_parser()], help="查询 RTT 会话状态（含上行缓存统计）")
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
     s.set_defaults(func=run_command(_status))
 
-    s = ps.add_parser("start", parents=[common_parser()], help="启动 RTT 会话")
+    s = ps.add_parser("start", parents=[common_parser()],
+                      help="启动 RTT 会话（多候选先用 rtt scan 选地址）")
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
     s.add_argument("--address", type=parse_int, help="控制块搜索起始地址（hex，默认自动检测）")
     s.add_argument("--size", type=parse_int, help="搜索范围大小")
@@ -36,6 +40,21 @@ def add_parser(sub):
     # 正常扫描的启动误判成 "timed out"（随后日志里又出现"已启动"）。
     # set_defaults 优先于 common_parser 的 --timeout=30 默认值，用户显式传入仍生效。
     s.set_defaults(func=run_command(_start), timeout=45)
+
+    s = ps.add_parser(
+        "scan", parents=[common_parser()],
+        help="扫描目标 RAM 中的 RTT 控制块候选（不启动会话）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n"
+               "  omni rtt scan                         # 全 RAM 扫描\n"
+               "  omni rtt scan --address 0x20000000 --size 0x10000\n"
+               "  多候选时用 `omni rtt start --address 0x...` 选中当前固件的控制块",
+    )
+    s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
+    s.add_argument("--address", type=parse_int, help="扫描起始地址（默认遍历所有 RAM region）")
+    s.add_argument("--size", type=parse_int, help="扫描范围（仅在给定 --address 时生效）")
+    # 后端 RTT_SCAN_TIMEOUT=25s，CLI 超时要比它长
+    s.set_defaults(func=run_command(_scan), timeout=45)
 
     s = ps.add_parser("stop", parents=[common_parser()], help="停止 RTT 会话（已缓存的上行数据仍可读取）")
     s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
@@ -132,6 +151,45 @@ def _start(c: ApiClient, args):
         data["reset"] = reset
     finish(args, data, _render_start(data))
     return 0 if data.get("success") else 1
+
+
+def _scan(c: ApiClient, args):
+    uid = _require_uid(c, args)
+    data = c.post(
+        f"/api/probes/{uid}/rtt/scan",
+        {"address": args.address, "size": args.size},
+    )
+    if not data.get("success", True):
+        finish(args, data, f"RTT 扫描失败: {data.get('error') or '未知错误'}")
+        return 1
+    candidates = data.get("candidates") or []
+    if args.json_:
+        finish(args, data, "")
+        return 0
+    if not candidates:
+        finish(
+            args,
+            data,
+            "未发现 RTT 控制块候选：确认固件已初始化 SEGGER RTT（_SEGGER_RTT），"
+            "或用 --address/--size 缩小/扩大扫描范围。",
+        )
+        return 0
+    rows = [
+        [
+            f"0x{int(item.get('address') or 0):08X}",
+            item.get("up_channels"),
+            item.get("down_channels"),
+            "是" if item.get("matches_elf") else "否",
+        ]
+        for item in candidates
+    ]
+    text = render_table(["地址", "Up", "Down", "ELF 匹配"], rows)
+    if len(candidates) > 1:
+        text += "\n提示: 多个候选；用 `omni rtt start --address 0x...` 选择当前固件的控制块。"
+    else:
+        text += "\n提示: 只有一个候选，可直接 `omni rtt start`（或带 --address 启动）。"
+    finish(args, data, text)
+    return 0
 
 
 def _stop(c: ApiClient, args):
