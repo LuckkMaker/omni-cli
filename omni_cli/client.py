@@ -127,7 +127,7 @@ BACKEND_PROTOCOL = 1
 # 与 CLI 版本解耦；低于基线不阻断，命令按缺失字段降级，并提示升级后端。
 BACKEND_MIN_VERSION = {
     settings.SERVICE_LINK: "0.5.2",
-    settings.SERVICE_BUS: "0.5.0",
+    settings.SERVICE_BUS: "0.6.0",
 }
 
 # 提示文案里的服务显示名。

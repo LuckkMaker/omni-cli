@@ -17,22 +17,21 @@ OMNI CLI 的命令按依赖分三类（`omni -h` 里按 `Backend` / `Debug & Fla
   bus 服务（`--service` 可覆盖），收发共用 GUI 串口页的同一后端实例与接收环形缓存。
   `usb` 覆盖描述符、WinUSB 请求、USBPcap 抓包与回归用例，依赖见
   [docs/requirements.md](docs/requirements.md)。
-- **工程配置/构建类**：`omni config`、`omni build`、`omni toolchain`。本地执行，
-  不经过后端，实现在 `omni_cli.config` / `omni_cli.builder` / `omni_cli.toolchain` 内；
-  只依赖 omni-emb 仓库的 `Kconfig` / `soc` / `boards` 数据和本机工具链。
+- **工程构建类**：`omni build`、`omni toolchain`、`omni boards`、`omni modules`。本地执行，
+  不经过后端；配置、头文件与导出物由 `omni build` 驱动的 CMake configure / target 生成。
 
 ```
 omni (本包)
   ├── HTTP ──▶ OMNI Link Python 后端 (server.py) ──▶ 调试探针 ──▶ 目标芯片
-  ├── 本地 ──▶ omni_cli.config ──▶ 工程配置/头文件/Keil 工程
+  ├── 本地 ──▶ omni_cli.builder ──▶ CMake configure/build ──▶ 配置头文件/固件/导出物
   └── 本地 ──▶ file checksum ──▶ 原始文件字节校验和
 ```
 
-因此：**调试/烧录命令需要后端；`omni config` 与 `omni file checksum` 不需要后端，也不需要探针。**
+因此：**调试/烧录命令需要后端；`omni build` 与 `omni file checksum` 不需要后端，也不需要探针。**
 
 ## 版本记录
 
-当前版本 **0.59.0**（`usb hid read` 批量/流式读、`usb cdc stress`、内置回归用例、`rtt scan` 等）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.61.0**（新增 `omni usb dfu`，通过 WinUSB 自动绑定访问 DFU 设备，适配 bus 后端 0.6.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -60,9 +59,9 @@ omni --version
 omni -h
 ```
 
-> `omni config generate` / `menuconfig` 依赖 `kconfiglib`，wheel 安装会自动拉取；
-> `menuconfig` 还需要同一环境中的 `menuconfig` 命令（`kconfiglib` 会安装它）。
-> `bsp` / `sync-keil` 不依赖 `kconfiglib`。
+> `omni build` 需要本机的 CMake、Ninja 与目标编译器；`omni build -t menuconfig`
+> 使用 omni-embedded 随仓的 `kconfiglib`/`menuconfig`，运行 CMake 的 Python
+> 在 Windows 上还需要 `windows-curses`（`pip install windows-curses`）。
 
 可用参数：
 
@@ -91,8 +90,7 @@ python -m omni_cli probe list   # 需要后端；未启动时提示「未找到�
 
 - 必须在仓库根执行：`-m` 从当前目录加载 `omni_cli` 包，换目录会 `No module named omni_cli`。
 - `probe` / `flash` 等命令仍需要后端；只验证帮助和版本不需要。
-- `config` 子命令需要 `kconfiglib`（缺了执行 `python -m pip install kconfiglib PyYAML`）；
-  其余命令只用标准库。
+- 本地构建命令需要本机 CMake/Ninja/编译器；CLI 自身的第三方依赖只有 `PyYAML`。
 - 改完源码立即生效，不用重装；只有 `omni.exe` / wheel 产物需要重新构建。
 
 > 两种方式并存：wheel 安装后源码改动需要重跑一次 `cli-package.ps1` 才会生效。
@@ -351,7 +349,7 @@ omni net tcp-client auto-send stop        # 返回发送/失败计数
 | `list` | 列出 VID:PID、描述、驱动、所属 USBPcap hub 与动态 USB 地址；`--all` 按 hub 显示树形视图，`--json` 用 `captureAddresses` 数组返回地址 |
 | `capture start/stop/status` | 启停 USBPcap 实时抓包并查看统计；USBPcap 1.5.4 起普通用户可直接抓，USBPcapCMD 报 access denied 时再提权 |
 | `capture transfers/detail/devices` | 跟踪传输、查看单条详情、查看抓包重建的描述符设备树 |
-| `desc` / `winusb` / `hid` / `cdc` / `test` | 解析与生成描述符（BOS / MS OS 2.0 含人读摘要）、通过对应驱动收发、运行 USB 回归用例 |
+| `desc` / `winusb` / `dfu` / `hid` / `cdc` / `test` | 解析与生成描述符（BOS / MS OS 2.0 含人读摘要）、通过对应驱动收发、运行 USB 回归用例 |
 
 「USB 地址」采用 `bus.device` 格式，例如 `2.47`。bus 后端 0.3.0+ 直接读取 Windows hub，
 不需要启动抓包；查询失败或使用旧后端时，CLI 回退到正在运行的实时抓包描述符映射。
@@ -373,6 +371,12 @@ USB 请求与回归用例（bus ≥ 0.5.0）：
   相对秒（`1.5s` / `500ms` / `2m`，以抓包里最早一条传输为基准）。
 - `usb capture start` 回显实际选中的 root hub；`capture stop` 在零流量时提示换 hub、
   先 start 再插拔，或 `capture bind` 固定 hub。
+- `usb dfu`（bus ≥ 0.6.0）通过 WinUSB 自动绑定（固件带 MS OS 2.0 描述符，无需自研驱动）：
+  `list` 列出 omni DFU 设备，`open` 打开会话（自动选择 DFU 接口），`status` 读取协议/传输大小/布局与
+  GETSTATUS，`download`/`upload` 读写二进制，`leave` 发送零长度 DNLOAD manifest，`detach` 在
+  runtime 模式下切到 DFU 模式并关闭会话。runtime 正常模式 PID `0x001A`，重新枚举为 DFU 模式后
+  PID `0x001E`；`usbd_dfu` 为 `0x0018`。`usbd_dfu_mal` 的 `0483:DF11` 继续使用 ST 官方驱动和
+  STM32CubeProgrammer。
 
 ```powershell
 omni usb list
@@ -382,6 +386,11 @@ omni usb capture transfers --from-time 1.5s --to-time 2m
 omni usb hid read --count 1000
 omni usb cdc stress --size 4096 --count 500
 omni usb test run --case enumeration --set pcap=captures\enum.pcap
+omni usb dfu list
+omni usb dfu open --id dfu --pid 0x0018
+omni usb dfu status --id dfu
+omni usb dfu download --id dfu --address 0x08020000 --file app.bin
+omni usb dfu upload --id dfu --address 0x08020000 --length 4096 --out readback.bin
 ```
 
 ### `system` — 系统信息
@@ -395,50 +404,28 @@ omni system info
 omni system info --json
 ```
 
-### `config` — 工程配置（本地命令）
+### 配置与导出（`omni build` 的 CMake target）
 
-不经过后端，也不需要探针；直接在本地读取 omni 框架的 `Kconfig` / `soc` / `boards`
-并生成工程配置。实现在 `omni_cli.config`，不调用 omni-emb 的旧脚本。
-
-| 子命令 | 说明 |
-| --- | --- |
-| `generate`（默认） | Kconfig 合并 + `omni_config.h` + `bsp_config.h`；可选 `--msp` / `--sync-keil` |
-| `menuconfig` | 打开交互式 menuconfig，保存后更新头文件 |
-| `bsp` | 独立生成 `bsp_config.h`（默认自动发现链接 map） |
-| `sync-keil` | 按已有 `.config` 同步 Keil 工程；**默认全部 `*.uvprojx`** |
-
-上下文选项（各子命令通用）：`--project-dir PATH`、`--omni-root PATH`、`-b/--board BOARD`。
-不传时自动从当前目录向上查找工程根和 `omni/` 根；多目标工程必须显式 `-b/--board`。
+`omni config generate|bsp|menuconfig|sync-keil` 已移除；旧调用会提示迁移目标并以退出码 2 结束。
+配置、`omni_config.h` 与 devicetree 生成物都由 `omni build` 的 CMake configure 产出，
+CLI 不再维护第二套生成器。
 
 ```powershell
-cd D:\workspace\embedded\omni-emb\examples\basic\template
-
-omni config generate --board stm32f407ig
-omni config generate --board stm32f407ig --msp
-omni config generate --board stm32f407ig --sync-keil
-omni config generate --board stm32f407ig --sync-keil --stop-on-change
-omni config bsp --board stm32f407ig
-omni config bsp --board stm32f407ig --map Listings\stm32f407\omni.map
-omni config sync-keil
-omni config menuconfig --board stm32f407ig
+cd D:\workspace\embedded\omni-embedded
+omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
+omni build -b stm32f407ig --project-dir examples\basic\template -t export
+omni build -b stm32f407ig --project-dir examples\basic\template -t menuconfig
 ```
 
-> `--sync-keil` / `sync-keil` 默认同步工程目录下**全部** `*.uvprojx`，与旧
-> `omni_config.py --sync-uvprojx` 一致。只有需要收窄时才加 `--uvprojx FILE`（可重复）。
->
-> `--stop-on-change`：任意 `.uvprojx` 有变化时返回退出码 **2**，提示重新加载/构建；
-> 没有变化返回 0。
->
-> `menuconfig` 需要交互式终端；Windows 下会打开独立控制台窗口。不要在 CI 管道中使用。
-
-Keil/CMSIS 构建钩子建议通过 omni-emb 的薄启动器调用，而不是直接写 `omni`：
-
-```text
-python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407ig --sync-keil
-```
-
-启动器只负责定位 CLI、校验最低版本（0.7.0）和转发参数；可用 `OMNI_CLI` 指定
-`omni.exe` 路径。
+- 只刷新配置：`omni build ... --configure-only`（等价的旧命令是 `omni config generate`）。
+- Keil/cbuild 导出：`-t export`（等价旧 `sync-keil`；产物由 omni-embedded 的 `export` target 生成）。
+- 交互配置：`-t menuconfig` 触发 omni-embedded 的 CMake `menuconfig` target。菜单中实际改动的
+  可配置符号，原来写在 `prj.conf` 的会就地更新；其余合并到
+  `boards/<board>/board.conf` 的受管块（无 prompt 的派生符号不写回）。退出后 CLI 重新
+  configure，头文件与 CMake cache 同步更新。
+- `menuconfig` 需要交互式终端；Windows 下打开独立控制台窗口。`--json`、`--quiet` 与
+  CI/非交互终端会被明确拒绝并返回 2；CI 直接修改 `prj.conf` / `<board>_defconfig` 后构建。
+  工程没有提供 `menuconfig` target 时 CLI 会报明确错误。
 
 ### `build` — 配置并构建（本地命令）
 
@@ -453,7 +440,7 @@ python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407
 | `--cmake` | 强制重新执行 CMake 配置（默认已有构建目录时跳过） |
 | `--clean` | 先删除该上下文的构建目录 |
 | `--configure-only` | 只配置，不编译 |
-| `-t/--target T` | `size` / `clean` / `flash` / `run` / `rom-report` / `ram-report` / `footprint` / `stack-report` / 任意 cmake 目标 |
+| `-t/--target T` | `size` / `clean` / `flash` / `run` / `rom-report` / `ram-report` / `footprint` / `stack-report` / `export` / `menuconfig` / 任意 cmake 目标 |
 | `--stack-size BYTES` | 栈分析：覆盖主栈容量（默认从 link map / 内存区域读取） |
 | `--stack-root NAME` | 栈分析：追加根函数，可重复（用于没按 `*Thread`/`*Task` 命名的任务/回调） |
 | `--stack-task NAME=BYTES` | 栈分析：给任务入口指定栈容量，可重复 |
@@ -1240,17 +1227,17 @@ python scripts/sync-skill.py           # 同步到 ..\omni-emb\.agents\skills\om
 **`错误: 未找到后端 server.py: ...\site-packages\server.py`**
 wheel 安装后未记录后端位置。重跑 `scripts\cli-package.ps1`，或临时设置 `OMNI_BACKEND_DIR` 指向 `python\` 目录。
 
-**`omni config` 报“工程包含多个目标板”**
-该工程有多个 `boards/<target>`；用 `-b/--board` 指定，例如
-`omni config generate --board stm32f407ig`。
+**`omni config ...` 报“命令已移除”**
+配置改用 `omni build ... --configure-only`，Keil/cbuild 导出用 `-t export`，交互配置用
+`-t menuconfig`。旧命令不会回退到 CLI 内置的冻结配置生成器。
 
-**`omni config generate` 报 `No module named kconfiglib`**
-当前 Python 环境缺少 `kconfiglib`。wheel 安装会自动安装；源码态执行
-`..\.venv\Scripts\python.exe -m pip install kconfiglib`，或 `uv pip install kconfiglib`。
+**`omni build -t menuconfig` 报需要交互式终端 / 不支持 `--json` / `--quiet`**
+它是 curses 交互目标，需在 PowerShell/CMD 终端运行；CI 请直接修改配置文件后构建。
+Windows 下若报找不到 `curses`，给 CMake 使用的 Python 安装 `windows-curses`。
 
-**`omni config menuconfig` 打不开 / 找不到 menuconfig**
-`menuconfig` 是 `kconfiglib` 提供的控制台命令。确认安装它的 `Scripts` 目录在 PATH，
-或在 Python 环境中使用 `python -m menuconfig`。
+**`omni build -t export` / `-t menuconfig` 报没有对应 target**
+工程需使用 omni-embedded 的 `omni_bootstrap()` 并更新到带 `export`/`menuconfig` target 的版本，
+然后用 `--cmake` 重新 configure。多板工程必须带 `-b/--board`。
 
 **`omni_config.py` 报“未找到 omni CLI”或版本过低**
 构建钩子通过启动器调用 CLI。安装 OMNI CLI（0.3.2+），或设置

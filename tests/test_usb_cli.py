@@ -198,7 +198,7 @@ def main() -> int:
     # ── 1. 命令面 ────────────────────────────────────────
     code, out, _ = run_cli(["usb", "--help"])
     check("usb --help 退出码 0", code == 0, str(code))
-    for sub in ("doctor", "list", "desc", "winusb", "hid", "cdc", "capture", "test"):
+    for sub in ("doctor", "list", "desc", "winusb", "dfu", "hid", "cdc", "capture", "test"):
         check(f"usb --help 含 {sub}", sub in out)
 
     code, _, err = run_cli(

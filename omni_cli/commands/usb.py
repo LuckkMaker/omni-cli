@@ -54,6 +54,11 @@ _HINTS = {
     "winusb_open_failed": "WinUSB 接口打开失败：设备可能被 Keil/厂商工具占用，或驱动未绑定。",
     "winusb_transfer_failed": "传输失败：检查端点地址、包长、设备是否处于配置状态。",
     "winusb_invalid": "参数无效：检查 hex 数据与长度。",
+    "dfu_not_found": "未找到 DFU WinUSB 设备：确认固件带 MS OS 2.0 描述符且已烧录 usbd_dfu / usbd_dfu_runtime，并用 `omni usb winusb list` 检查绑定。",
+    "dfu_not_open": "没有打开的 DFU 会话：先执行 `omni usb dfu open --pid 0x0018`。",
+    "dfu_invalid": "DFU 参数无效：检查地址、长度或 base64 数据。",
+    "dfu_descriptor_error": "无法读取 DFU 描述符：确认设备处于 DFU 模式且 WinUSB 接口可访问。",
+    "dfu_short_response": "DFU 设备返回的数据长度不足：确认设备固件与协议版本匹配。",
     "case_missing": "旧 bus 不支持 --case：升级 OMNI Bus ≥0.5.0，或改用 --file 用例。",
 }
 
@@ -2681,6 +2686,168 @@ def _winusb_echo(c: ApiClient, args):
     return 0 if not data.get("mismatches") else 1
 
 
+def _dfu_info_text(info: dict) -> str:
+    return (
+        f"{info.get('vid')}:{info.get('pid')} 接口 {info.get('interface')} "
+        f"protocol {info.get('protocol')} transfer {info.get('transferSize')} B "
+        f"DFU {info.get('bcdDfuVersion')}\n"
+        f"布局 {info.get('layout') or '-'}"
+    )
+
+
+def _dfu_list(c: ApiClient, args):
+    data = c.get("/api/usb/dfu/devices")
+    if not data.get("success", True):
+        return _failure(data, "DFU 设备枚举失败")
+    devices = data.get("devices") or []
+    if args.vid:
+        devices = [item for item in devices
+                   if str(item.get("vid", "")).lower() == args.vid.lower()]
+    if args.pid:
+        devices = [item for item in devices
+                   if str(item.get("pid", "")).lower() == args.pid.lower()]
+    if args.json_:
+        finish(args, {"success": True, "devices": devices}, "")
+        return 0
+    if not devices:
+        print("未发现 omni DFU WinUSB 设备。确认固件已烧录并绑定 WinUSB（omni usb winusb list）。")
+        return 0
+    rows = [
+        [f"{item.get('vid')}:{item.get('pid')}", item.get("interfaceNumber"),
+         item.get("protocol"), item.get("speed"), item.get("path")]
+        for item in devices
+    ]
+    print_table(["VID:PID", "接口", "Protocol", "速度", "路径"], rows)
+    return 0
+
+
+def _dfu_open(c: ApiClient, args):
+    try:
+        vid = None if args.vid is None else _as_number(args.vid, "--vid")
+        pid = None if args.pid is None else _as_number(args.pid, "--pid")
+    except ValueError as exc:
+        return ctx_error(str(exc))
+    payload = {
+        "id": args.id, "path": args.path, "vid": vid, "pid": pid,
+        "interface": args.interface, "timeout_ms": args.timeout_ms,
+    }
+    data = c.post("/api/usb/dfu/open", payload)
+    if not data.get("success", True):
+        return _failure(data, "打开 DFU 接口失败")
+    info = data.get("device") or {}
+    finish(args, data, f"DFU 会话 {args.id} 已打开\n{_dfu_info_text(info)}")
+    return 0
+
+
+def _dfu_close(c: ApiClient, args):
+    data = c.post("/api/usb/dfu/close", {"id": args.id})
+    if not data.get("success", True):
+        return _failure(data, "关闭 DFU 会话失败")
+    finish(args, data, f"DFU 会话已关闭（实例 {args.id}）")
+    return 0
+
+
+def _dfu_status(c: ApiClient, args):
+    data = c.get(f"/api/usb/dfu/status?id={args.id}")
+    if not data.get("success", True):
+        return _failure(data, "查询 DFU 状态失败")
+    if args.json_:
+        finish(args, data, "")
+        return 0 if data.get("connected") else 1
+    if not data.get("connected"):
+        print(f"DFU 会话未打开（实例 {args.id}）。")
+        return 1
+    info = data.get("info") or {}
+    status = data.get("status") or {}
+    finish(
+        args, data,
+        f"DFU 会话 {args.id} 已连接\n{_dfu_info_text(info)}\n"
+        f"状态 {status.get('statusName')}（{status.get('status')}）"
+        f" state {status.get('stateName')}（{status.get('state')}）"
+        f" poll {status.get('pollTimeout')} ms",
+    )
+    return 0
+
+
+def _dfu_detach(c: ApiClient, args):
+    data = c.post("/api/usb/dfu/detach",
+                  {"id": args.id, "timeout_ms": args.timeout_ms})
+    if not data.get("success", True):
+        return _failure(data, "发送 DFU DETACH 失败")
+    finish(
+        args, data,
+        f"已发送 DETACH（timeout {args.timeout_ms} ms，实例 {args.id}）；"
+        "会话已关闭。runtime 设备会重新枚举为 DFU 模式，请等待后重新执行 "
+        "`omni usb dfu open`。",
+    )
+    return 0
+
+
+def _dfu_download(c: ApiClient, args):
+    try:
+        address = _as_number(args.address, "--address")
+        raw = Path(args.file).read_bytes()
+    except ValueError as exc:
+        return ctx_error(str(exc))
+    except OSError as exc:
+        return ctx_error(f"无法读取 {args.file}：{exc}")
+    payload = {
+        "id": args.id, "address": address,
+        "dataB64": base64.b64encode(raw).decode("ascii"),
+        "erase": not args.no_erase,
+    }
+    data = c.post("/api/usb/dfu/download", payload)
+    if not data.get("success", True):
+        return _failure(data, "DFU 下载失败")
+    finish(args, data,
+           f"已下载 {data.get('bytes', len(raw))} 字节到 {data.get('address')}；"
+           "如需提交 manifest，请再执行 `omni usb dfu leave`。")
+    return 0
+
+
+def _dfu_upload(c: ApiClient, args):
+    try:
+        address = _as_number(args.address, "--address")
+        length = _as_number(str(args.length), "--length")
+    except ValueError as exc:
+        return ctx_error(str(exc))
+    data = c.post("/api/usb/dfu/upload",
+                  {"id": args.id, "address": address, "length": length})
+    if not data.get("success", True):
+        return _failure(data, "DFU 上传失败")
+    try:
+        raw = base64.b64decode(data.get("dataB64", ""), validate=True)
+    except Exception:  # noqa: BLE001
+        return ctx_error("后端返回的 dataB64 无效")
+    if args.out:
+        try:
+            Path(args.out).write_bytes(raw)
+        except OSError as exc:
+            return ctx_error(f"无法写入 {args.out}：{exc}")
+    shown = (
+        f"已上传 {len(raw)} 字节（地址 {data.get('address')}）"
+        + (f"，已写入 {args.out}" if args.out else "")
+    )
+    if not args.out:
+        preview = raw[:64].hex(" ").upper()
+        shown += f"\n{preview}" + (" …" if len(raw) > 64 else "")
+    finish(args, data, shown)
+    return 0
+
+
+def _dfu_leave(c: ApiClient, args):
+    data = c.post("/api/usb/dfu/leave", {"id": args.id})
+    if not data.get("success", True):
+        return _failure(data, "发送 DFU manifest/leave 失败")
+    status = data.get("status") or {}
+    finish(
+        args, data,
+        f"已发送 manifest/leave（实例 {args.id}）；设备状态 "
+        f"{status.get('stateName')}，会话已关闭。设备可能复位并重新枚举。",
+    )
+    return 0
+
+
 def add_parser(sub):
     p = sub.add_parser(
         "usb",
@@ -2701,6 +2868,9 @@ def add_parser(sub):
             "  omni usb winusb list\n"
             "  omni usb winusb open --vid 0xC251 --pid 0x0002\n"
             "  omni usb winusb echo --out-pipe 0x01 --in-pipe 0x81 --size 512\n"
+            "  omni usb dfu list\n"
+            "  omni usb dfu open --pid 0x0018\n"
+            "  omni usb dfu download --address 0x08020000 --file app.bin\n"
             "  omni usb hid list\n"
             "  omni usb cdc list\n"
             "  omni usb test run --file case.json --json\n"
@@ -2939,6 +3109,55 @@ def add_parser(sub):
     s.add_argument("--capture", action="store_true", help="同时用 USBPcap 抓包并核对传输")
     s.add_argument("--capture-device", help="抓包 root hub（多个时必填）")
     s.set_defaults(func=run_command(_winusb_echo))
+
+    # ── USB DFU（WinUSB 自动绑定） ─────────────────────────
+    dfu = ps.add_parser("dfu", help="USB DFU 下载/上传（WinUSB 自动绑定）")
+    ds = dfu.add_subparsers(dest="usb_dfu_sub", metavar="<sub>")
+
+    s = ds.add_parser("list", parents=[common_parser()], help="列出已绑定 WinUSB 的 omni DFU 设备")
+    s.add_argument("--vid")
+    s.add_argument("--pid")
+    s.set_defaults(func=run_command(_dfu_list))
+
+    s = ds.add_parser("open", parents=[common_parser()], help="打开 DFU 接口（WinUSB）")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.add_argument("--path", help="设备接口路径（优先于 VID/PID）")
+    s.add_argument("--vid")
+    s.add_argument("--pid")
+    s.add_argument("--interface", type=int, help="接口号（默认自动选择 DFU 接口）")
+    s.add_argument("--timeout-ms", type=int, default=1000)
+    s.set_defaults(func=run_command(_dfu_open))
+
+    s = ds.add_parser("close", parents=[common_parser()], help="关闭 DFU 会话")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.set_defaults(func=run_command(_dfu_close))
+
+    s = ds.add_parser("status", parents=[common_parser()], help="查询 DFU 会话与设备状态")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.set_defaults(func=run_command(_dfu_status))
+
+    s = ds.add_parser("detach", parents=[common_parser()], help="发送 DFU DETACH 并关闭会话")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.add_argument("--timeout-ms", type=int, default=0)
+    s.set_defaults(func=run_command(_dfu_detach))
+
+    s = ds.add_parser("download", parents=[common_parser()], help="下载二进制到 DFU 设备")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.add_argument("--address", required=True, help="目标地址，如 0x08020000")
+    s.add_argument("--file", required=True, metavar="FILE", help="二进制文件")
+    s.add_argument("--no-erase", action="store_true", help="不先擦除目标扇区")
+    s.set_defaults(func=run_command(_dfu_download))
+
+    s = ds.add_parser("upload", parents=[common_parser()], help="从 DFU 设备上传数据")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.add_argument("--address", required=True, help="源地址，如 0x08020000")
+    s.add_argument("--length", type=int, required=True, help="上传字节数")
+    s.add_argument("--out", metavar="FILE", help="写入二进制文件")
+    s.set_defaults(func=run_command(_dfu_upload))
+
+    s = ds.add_parser("leave", parents=[common_parser()], help="发送零长度 DNLOAD（manifest/leave）")
+    s.add_argument("--id", default="cli", metavar="ID")
+    s.set_defaults(func=run_command(_dfu_leave))
 
     # ── USB HID（系统 HID 驱动，报告级） ─────────────────
     h = ps.add_parser("hid", help="USB HID 报告收发（系统 HID 驱动）")

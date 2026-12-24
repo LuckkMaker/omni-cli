@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 from .. import context
@@ -58,9 +59,10 @@ def add_parser(sub):
                    help="只做 CMake 配置，不编译")
     p.add_argument("-t", "--target", default=None, metavar="TARGET",
                    help="size | clean | flash | run | rom-report | ram-report | footprint | "
-                        "stack-report | <cmake target>；flash/run 构建后调用 runner；"
+                        "stack-report | export | menuconfig | <cmake target>；flash/run 构建后调用 runner；"
                         "rom/ram-report/footprint 构建后按符号打印体积；stack-report 构建后"
-                        "分析栈深度（可逗号组合，如 stack-report,rom-report）")
+                        "分析栈深度（可逗号组合，如 stack-report,rom-report）；"
+                        "menuconfig 需交互终端，改动写回配置后重新 configure")
     p.add_argument("--stack-size", dest="stack_size", type=int, default=None, metavar="BYTES",
                    help="栈分析：覆盖主栈容量（默认从 map/内存区域读取）")
     p.add_argument("--stack-root", dest="stack_roots", action="append", default=None,
@@ -137,6 +139,8 @@ def _build(args) -> int:
     if args.verbose and not quiet:
         reporter.info(f"omni root: {ctx.omni_root}")
         reporter.info("omni CLI : " + " ".join(_cli_base()))
+    if args.target == "menuconfig":
+        return _run_menuconfig(args, ctx, reporter, quiet)
 
     # 体积/栈报告只是"构建完再分析"，不交给 cmake/ninja 当目标。
     stack_requested, rest_target = split_stack_target(args.target)
@@ -268,6 +272,102 @@ def _build(args) -> int:
 
     if getattr(args, "json_", False):
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _ninja_has_target(build_dir: str, target: str) -> bool:
+    try:
+        with open(os.path.join(build_dir, "build.ninja"), encoding="utf-8",
+                  errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    return re.search(rf"^build {re.escape(target)}(?::|\s)", text, re.MULTILINE) is not None
+
+
+def _run_menuconfig(args, ctx, reporter, quiet: bool) -> int:
+    """Run the CMake menuconfig target iff interactive, then reconfigure."""
+
+    if getattr(args, "json_", False) or getattr(args, "quiet", False):
+        raise ProjectError("menuconfig 是交互式命令，不支持 --json / --quiet", code=2)
+    if args.configure_only:
+        raise ProjectError("-t menuconfig 不能与 --configure-only 组合", code=2)
+    if any((args.stack_size, args.stack_roots, args.stack_tasks, args.stack_top != 20)):
+        raise ProjectError(
+            "--stack-size/--stack-root/--stack-task/--stack-top 只在 "
+            "-t stack-report 时有效", code=2)
+    interactive = (sys.stdin.isatty()
+                   or os.environ.get("OMNI_MENUCONFIG_INTERACTIVE") == "1")
+    if not interactive:
+        raise ProjectError(
+            "menuconfig 需要交互式终端，请在 PowerShell/CMD 中运行；"
+            "CI 请直接编辑 prj.conf 或 <board>_defconfig 后运行 omni build。",
+            code=2,
+        )
+
+    common = dict(
+        project_dir=ctx.project_dir,
+        omni_root=ctx.omni_root,
+        board=ctx.target,
+        compiler=args.compiler,
+        build_type=args.build_type,
+        jobs=args.jobs,
+        cmake_args=list(args.cmake_args or []),
+        verbose=args.verbose,
+        stream_build=not quiet,
+        stream=None if quiet else reporter.line,
+        on_start=None if quiet else reporter.phase,
+        log=reporter.info,
+    )
+    preflight = run_build(
+        clean=args.clean,
+        force_configure=args.cmake,
+        configure_only=True,
+        target=None,
+        **common,
+    )
+    if not preflight.success:
+        reporter.failure(preflight, phase=preflight.failed_phase or "configure")
+        return preflight.exit_code
+    build_dir = preflight.build_dir
+    if not _ninja_has_target(build_dir, "menuconfig"):
+        raise ProjectError(
+            "当前工程的 CMake 未提供 menuconfig target；请确认工程使用 "
+            "omni_bootstrap() 且 omni-embedded 已更新后重新 configure。",
+            code=1,
+        )
+
+    env = os.environ.copy()
+    env["OMNI_MENUCONFIG_INTERACTIVE"] = "1"
+    result = run_build(
+        clean=False,
+        force_configure=False,
+        configure_only=False,
+        target="menuconfig",
+        env=env,
+        **common,
+    )
+    if not result.success:
+        reporter.failure(result, phase=result.failed_phase or "build")
+        return result.exit_code
+
+    # The target only edits Kconfig fragments and .config; rerun CMake configure
+    # so generated headers, cache symbols and devicetree tables match again.
+    reconfigured = run_build(
+        clean=False,
+        force_configure=True,
+        configure_only=True,
+        target=None,
+        **common,
+    )
+    if not reconfigured.success:
+        reporter.failure(reconfigured, phase=reconfigured.failed_phase or "configure")
+        return reconfigured.exit_code
+    result.configured = True
+    result.configure_seconds += reconfigured.configure_seconds
+    result.log.extend(reconfigured.log)
+    reporter.success(result, configure_only=True)
+    reporter.info("menuconfig: 改动已写回配置并重新 configure")
     return 0
 
 

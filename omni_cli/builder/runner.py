@@ -371,7 +371,7 @@ def _require_tool(name: str, hint: str) -> str:
 def _run(cmd: list, log: Callable[[str], None], verbose: bool,
          stream: Optional[Callable[[str], None]] = None,
          on_start: Optional[Callable[[list], None]] = None,
-         sink=None) -> tuple:
+         sink=None, env: Optional[dict] = None) -> tuple:
     """执行命令。
 
     ``stream``：逐行实时回调（着色后打印）；为 None 时按老行为写 ``log``。
@@ -390,6 +390,7 @@ def _run(cmd: list, log: Callable[[str], None], verbose: bool,
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            env=env,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -446,6 +447,7 @@ def run_build(
     stream: Optional[Callable[[str], None]] = None,
     on_start: Optional[Callable[[str, list], None]] = None,
     log: Optional[Callable[[str], None]] = None,
+    env: Optional[dict] = None,
 ) -> BuildResult:
     log = log or (lambda message: None)
     compiler = (compiler or DEFAULT_COMPILER).lower()
@@ -580,7 +582,7 @@ def run_build(
             build_cmd += ["--parallel", str(jobs)]
         started = time.monotonic()
         rc, output = _run(build_cmd, log, verbose, stream=streaming,
-                          on_start=phase_start("build"), sink=sink)
+                          on_start=phase_start("build"), sink=sink, env=env)
         result.build_seconds = time.monotonic() - started
         result.log.append(output)
         result.exit_code = rc

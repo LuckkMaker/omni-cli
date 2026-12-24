@@ -7,7 +7,6 @@ from . import backend
 from . import boards
 from . import build
 from . import commander
-from . import config
 from . import debug
 from . import device
 from . import file
@@ -31,7 +30,6 @@ _MODULES = (
     boards,
     build,
     commander,
-    config,
     debug,
     device,
     file,

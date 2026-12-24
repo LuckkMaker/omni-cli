@@ -3,6 +3,33 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.61.0（2026-12-24）
+
+- 新增 `omni usb dfu` 命令组：`list`、`open`、`close`、`status`、`detach`、`download`、`upload`、`leave`。
+  CLI 只做薄 HTTP 封装，DFU 1.1 + DfuSe 状态机与 WinUSB 控制传输由 bus 后端完成。
+  `open` 自动选择 DFU 接口；`download`/`upload` 支持二进制文件，`--json` 返回原始结果。
+- 配套 bus 后端 ≥ **0.6.0**：新增 `/api/usb/dfu/{devices,open,close,status,detach,download,upload,leave}`，
+  `device` 信息包含接口号、协议、传输大小、布局字符串。运行时固件通过 MS OS 2.0 WinUSB 描述符
+  绑定系统自带 `winusb.sys`，不需要自研 KMDF 驱动或测试签名。
+- `BACKEND_MIN_VERSION` 的 bus 基线调整为 **0.6.0**；旧后端没有 `/api/usb/dfu/` 路由时命令返回明确错误。
+- 文档：README USB 命令表、`skills/omni-cli/SKILL.md` 同步；新增离线 CLI 测试
+  `tests/test_usb_dfu_cli.py`。
+
+## 0.60.0（2026-12-23）
+
+- **移除 `omni config` 命令组**（`generate` / `bsp` / `menuconfig` / `sync-keil`）以及
+  CLI 内置的第二套 Kconfig/BSP/Keil 生成实现；旧调用输出迁移提示并返回退出码 2：
+  配置用 `omni build ... --configure-only`，导出用 `-t export`，交互配置用 `-t menuconfig`。
+  CLI 的运行时第三方依赖只剩 `PyYAML`。
+- 新增 `omni build -t menuconfig`：先做 CMake configure，再执行工程 CMake 的 `menuconfig`
+  target；交互结束后 CLI 重新 configure，同步生成头文件与 CMake cache。Windows 下在独立
+  控制台打开菜单；非交互终端、`--json`/`--quiet`、`--configure-only` 组合明确返回 2；
+  `--configure-only` 直接刷新配置，`-t export` 保持 Keil/cbuild 导出入口。
+- `build -t menuconfig` 在 target 后带内部交互环境标记，普通 `omni build` 行为不变；
+  工程缺少 `menuconfig` target 时给出可操作的错误提示。
+- 文档：README/skill 对齐 `build -t menuconfig` / `-t export`；删除 CLI 内置 config
+  实现后同步离线测试。
+
 ## 0.59.0（2026-12-20）
 
 - `usb hid read` 改为**批量读**：一次 HTTP 往返读多份报告（`--count`），返回 `tUs` /

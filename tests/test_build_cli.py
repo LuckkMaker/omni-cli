@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 PY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PY_DIR)
@@ -556,6 +557,66 @@ def test_e2e() -> None:
     check("e2e.size_target_regions", bool(sized.memory_regions), str(sized.memory_regions))
 
 
+def test_menuconfig_flow() -> None:
+    """target 跑完必须重新 configure；仅 menuconfig 调用带交互环境标记。"""
+    from unittest import mock
+
+    from omni_cli.commands import build as build_cmd
+
+    with tempfile.TemporaryDirectory() as tmp:
+        build_dir = Path(tmp) / "build"
+        build_dir.mkdir()
+        (build_dir / "build.ninja").write_text(
+            "build menuconfig: CUSTOM_COMMAND\n", encoding="utf-8")
+        ctx = SimpleNamespace(project_dir=tmp, omni_root=str(Path(tmp) / "omni"),
+                              target="stm32g474re")
+        args = SimpleNamespace(
+            target="menuconfig", json_=False, quiet=False, configure_only=False,
+            stack_size=None, stack_roots=None, stack_tasks=None, stack_top=20,
+            compiler="gcc", build_type="Debug", jobs=None, cmake_args=None,
+            verbose=False, clean=False, cmake=False,
+        )
+        calls = []
+
+        def fake_run_build(**kwargs):
+            calls.append(kwargs)
+            result = BuildResult(
+                project_dir=tmp, board="stm32g474re", compiler="gcc",
+                build_type="Debug", build_dir=str(build_dir), toolchain="gcc.cmake",
+                success=True, exit_code=0,
+            )
+            result.configured = bool(kwargs.get("configure_only"))
+            result.built = kwargs.get("target") == "menuconfig"
+            return result
+
+        reporter = BuildReporter(Palette(False), quiet=True)
+        old = os.environ.get("OMNI_MENUCONFIG_INTERACTIVE")
+        os.environ["OMNI_MENUCONFIG_INTERACTIVE"] = "1"
+        try:
+            with mock.patch.object(build_cmd, "run_build", side_effect=fake_run_build):
+                rc = build_cmd._run_menuconfig(args, ctx, reporter, quiet=True)
+        finally:
+            if old is None:
+                os.environ.pop("OMNI_MENUCONFIG_INTERACTIVE", None)
+            else:
+                os.environ["OMNI_MENUCONFIG_INTERACTIVE"] = old
+        check("menuconfig.rc", rc == 0, str(rc))
+        check("menuconfig.calls", len(calls) == 3, str(len(calls)))
+        if len(calls) == 3:
+            check("menuconfig.preflight",
+                  calls[0]["configure_only"] and calls[0]["target"] is None
+                  and calls[0]["clean"] is False and calls[0].get("env") is None,
+                  str(calls[0]))
+            check("menuconfig.target_env",
+                  calls[1]["target"] == "menuconfig"
+                  and calls[1]["env"]["OMNI_MENUCONFIG_INTERACTIVE"] == "1",
+                  str(calls[1]))
+            check("menuconfig.reconfigure",
+                  calls[2]["configure_only"] and calls[2]["force_configure"]
+                  and calls[2]["target"] is None and calls[2].get("env") is None,
+                  str(calls[2]))
+
+
 def main() -> int:
     test_parser()
     test_target_kind()
@@ -571,6 +632,7 @@ def main() -> int:
     test_report_helpers()
     test_color()
     test_cli_args()
+    test_menuconfig_flow()
     test_e2e()
     if failures:
         print(f"{len(failures)} failure(s): {', '.join(failures)}")

@@ -1,11 +1,11 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.59.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（config/build/boards/modules/toolchain）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.61.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
 
-`omni` 把探针、烧录、RTT、Commander、源码级调试和 Monitor 采样统一成命令行，每条命令都带 `--json` 和明确的退出码，因此**实机验证可以写成脚本、放进 CI**。同一二进制还提供 `config` / `build` / `boards` / `modules` / `toolchain` 等本地命令，它们**不需要后端和探针**。
+`omni` 把探针、烧录、RTT、Commander、源码级调试和 Monitor 采样统一成命令行，每条命令都带 `--json` 和明确的退出码，因此**实机验证可以写成脚本、放进 CI**。同一二进制还提供 `build` / `boards` / `modules` / `toolchain` 等本地命令，它们**不需要后端和探针**；旧的 `config` 命令已移除。
 
 和 `.agents/skills/jlink-live-debug/` 的分工：
 
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.59.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.59.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.60.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
 | 后端版本基线 | link `0.5.2` / bus `0.5.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -125,15 +125,15 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 | RTOS | `rtos status\|list\|show\|follow`（需目标已暂停 + 已加载 ELF；`--rtos auto\|freertos\|rtx5\|threadx\|zephyr\|argon`；`list --stack` 读 FreeRTOS 栈剩余） |
 | 串口（bus） | `serial ports\|open\|close\|status\|send\|read\|update`、`serial record start\|stop\|status`、`serial auto-send start\|stop\|update` |
 | 网络（bus） | `net interfaces\|ping`、`net tcp-server start\|stop\|status\|send\|kick\|echo\|auto-send`、`net tcp-client connect\|disconnect\|status\|send\|auto-send`、`net udp start\|stop\|status\|send\|echo\|auto-send`、`net read`、`net tftp server-start\|server-stop\|server-status\|server-files\|get\|put` |
-| USB（bus） | `usb doctor`、`usb list`、`usb capture start\|stop\|status\|transfers\|detail\|devices\|open\|save`、`usb desc parse\|validate\|build\|emit\|template\|from-capture`、`usb winusb list\|info\|open\|control\|read\|write\|pipe\|echo\|close`、`usb hid list\|open\|read\|write\|feature\|close`、`usb cdc list\|open\|send\|read\|break\|stress\|close`、`usb test run\|list` |
+| USB（bus） | `usb doctor`、`usb list`、`usb capture start\|stop\|status\|transfers\|detail\|devices\|open\|save`、`usb desc parse\|validate\|build\|emit\|template\|from-capture`、`usb winusb list\|info\|open\|control\|read\|write\|pipe\|echo\|close`、`usb dfu list\|open\|close\|status\|detach\|download\|upload\|leave`、`usb hid list\|open\|read\|write\|feature\|close`、`usb cdc list\|open\|send\|read\|break\|stress\|close`、`usb test run\|list` |
 | 文件（后端解析） | `file info <bin/hex/elf>` |
 
 **本地类（不需要后端、不需要探针）**：
 
 | 区域 | 命令 |
 |------|------|
-| 工程配置 | `config generate\|menuconfig\|bsp\|sync-keil`（都可带 `--config-dir DIR`；menuconfig 会把改动回写 `board.conf`） |
-| 构建 | `build -b <board> [-c ac6\|gcc\|clang\|ac5] [-t size\|clean\|flash\|run\|rom-report\|ram-report\|footprint\|stack-report\|<cmake target>]` |
+| 工程配置/导出 | `build -b <board> --project-dir <project> --configure-only`；`-t export`；`-t menuconfig`（交互终端；改动写回 `prj.conf` / `boards/<board>/board.conf` 后重新 configure） |
+| 构建 | `build -b <board> [-c ac6\|gcc\|clang\|ac5] [-t size\|clean\|flash\|run\|rom-report\|ram-report\|footprint\|stack-report\|export\|menuconfig\|<cmake target>]` |
 | 板定义 | `boards list\|show\|check\|sync` |
 | 模块注册表 | `modules list\|check\|generate [--check]` |
 | 工具链 | `toolchain [--json]` |
@@ -145,8 +145,8 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 
 | 入口 | 生成目录 |
 |------|----------|
-| `omni build` | `build/<board>/<compiler>/<type>/config/`（`omni_config.h`、`bsp_config.h`、`.config`、`kconfig_log.txt`、`kconfig_sources.txt`） |
-| `cbuild` / Keil | `build/cbuild/<board>/` |
+| `omni build` | `build/<board>/<CC>/<type>/omni/`（`include/generated/omni_config.h`、`.config`、`board_facts.conf`、`build_type.conf`、`omni_sources.json` 等） |
+| `omni build -t export` | `out/<board>/omni/generated/`（Keil/cbuild 读取的导出快照） |
 
 `omni build` 结束会打印内存区域占用（20 格 ASCII 条 + 已用/上限/百分比），区域名来自
 链接脚本；`--json` 里是 `memory_regions`：
@@ -321,6 +321,34 @@ root hub 分组树形展示（`├──` 连接线，控制器名 + `USBPcapN` 
 | `winusb` | 接口绑定 WinUSB（固件 MS OS 2.0 或 INF） | 任意控制传输、批量/中断收发、pipe 控制、echo | 等时传输；被其它驱动占用时打不开 |
 | `hid` | 系统 HID 驱动（免驱） | Input/Output/Feature 报告 | 任意 SETUP |
 | `cdc` | 系统 `usbser`（免驱） | 数据收发、BREAK、打开时设置 line coding | 任意 SETUP |
+
+### USB DFU（WinUSB，bus ≥ 0.6.0）
+
+omni 的 `usbd_dfu`（`0xC251:0x0018`）、`usbd_dfu_runtime`（运行时 `0xC251:0x001A`，DFU 模式
+`0xC251:0x001E`）在固件里带 MS OS 2.0 WinUSB 描述符，Windows 自动绑定系统 `winusb.sys`，无需
+自研驱动或签名。`usbd_dfu_mal`（`0x0483:0xDF11`）留给 ST 官方驱动和 STM32CubeProgrammer，不在
+`omni usb dfu` 内。
+
+```powershell
+omni usb dfu list                              # 列出 omni DFU WinUSB 设备
+omni usb dfu open --id dfu --pid 0x0018        # 打开，自动选择 DFU 接口
+omni usb dfu status --id dfu                   # 布局/传输大小 + GETSTATUS
+omni usb dfu download --id dfu --address 0x08020000 --file app.bin
+omni usb dfu upload --id dfu --address 0x08020000 --length 4096 --out readback.bin
+omni usb dfu leave --id dfu                    # manifest/leave，设备可能复位
+omni usb dfu close --id dfu
+
+# DFU runtime：先在运行时接口发 DETACH，设备会重新枚举为 DFU 模式（PID 0x001E）
+omni usb dfu open --id rt --pid 0x001A
+omni usb dfu detach --id rt
+omni usb dfu open --id rt                       # 自动选唯一 DFU 设备
+omni usb dfu download --id rt --address 0x08020000 --file app.bin
+```
+
+`download` 默认按布局擦除目标扇区（`--no-erase` 可关），发完数据后要再 `leave` 才提交 manifest；
+`upload` 的 `--out` 写二进制文件，`--json` 的 `dataB64` 是 base64。`detach` 后旧句柄失效，必须重新
+`open`；runtime 正常运行与 DFU 模式使用不同 PID（`0x001A` → `0x001E`）。`usb dfu` 需要后端
+`bus >= 0.6.0`。
 
 ### 抓包（USBPcap）
 
@@ -499,7 +527,7 @@ omni usb test list --schema                          # 自定义用例格式
 
 > [!WARNING]
 > `flash compare --json`、`flash blank-check --json`、`flash read --json` **退出码恒为 0**（人类可读模式下 compare 不一致、blank-check 失败才返回 1）。CI 断言必须看 `success`，再叠加 `equal` / `mismatch_count` / `is_blank`。
-> `boards check` 在板目录存在时即使有漂移也返回 0（只有缺板目录才返回 1）；`modules generate --check` 漂移时返回 2；`config --stop-on-change` 检测到 Keil 工程变化时返回 2。
+> `boards check` 在板目录存在时即使有漂移也返回 0（只有缺板目录才返回 1）；`modules generate --check` 漂移时返回 2；`build -t menuconfig` 在非交互终端或带 `--json`/`--quiet` 时返回 2；旧 `omni config ...` 返回 2 并给出迁移提示。
 
 `--quiet` 只留退出码，适合 `if ($LASTEXITCODE -ne 0)`。
 
@@ -758,7 +786,7 @@ try { ... } finally {
 | `backend status` 提示「低于本 CLI 验证的 0.3.x」 | 复用了 GUI/旧安装自带的后端 | 升级对应后端；不升级也能跑，命令会按缺失字段降级 |
 | 手工 `backend stop` 把 OMNI Link 桌面端的后端也停了 | `stop` 停的是当前记录的后端，不区分谁拉起 | 脚本只停自己启动的资源；手工执行前确认 GUI 没在用 |
 | `--managed` 下挂的临时 Pack 下一步就没了 | 命令结束即关停后端 | 多步操作先 `omni backend start` |
-| `omni config` 报“工程包含多个目标板” | 工程有多个 `boards/<target>` | 加 `-b/--board` |
+| `omni config ...` 报“命令已移除” | 0.60.0 起配置只走 CMake | `omni build ... --configure-only` / `-t export` / `-t menuconfig`；多板工程加 `-b/--board` |
 | PowerShell 终端里中文乱码 | CLI 管道输出已是 UTF-8，但控制台按 cp936 解码 | 先 `chcp 65001`（或 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`）；脚本用 `subprocess(encoding="utf-8")` |
 | `serial read` 每次都把历史重放一遍 | `--since` 默认 0 = 从最旧数据开始 | 已改为**游标记忆**（默认续读上次位置）；要历史用 `--since 0` |
 | `serial read` 回了一大段旧日志，像刚收到的 | 缓冲被灌满后游标被覆盖，`read` 从最旧可用数据返回（有 `lost` 警告但不显眼） | 用 `serial read --latest` 只看新数据；或 `serial clear` 清空缓冲（bus ≥ 0.4.0，旧后端只推本地游标并提示） |
@@ -790,9 +818,9 @@ try { ... } finally {
 | `commander exec` / `flash` 报 `[Errno 5] Input/Output Error`，而 `probe list` 仍显示 connected | USB 链路已断但 pyOCD session 仍 `is_open`，状态与 `session_healthy()` 都发现不了。link 0.5.1 起会把状态标成 `error`，并在错误文本里附恢复命令 | `omni probe connect <uid> -t <型号> --force` 原地重连即可恢复，不必重启后端或拔插；旧后端只能 `backend stop link` + `backend start link` 后重新 connect |
 | 设备与探针同时从系统里消失（`probe list` 为空、`usbipd` 里没有 C251） | 频繁复位/重枚举把 xHCI root hub 弄挂，或 hub 掉电 | 先 `pnputil /scan-devices`（需管理员）；不行就重插 USB 线/换口，必要时重启主机 |
 | `backend start` 打印"已启动"但随后 `backend status` 显示未运行 | 0.40.0 及更早只等握手行（打印在 bind 之前）；0.41.0 起会在握手后再确认 3 s 存活并附后端日志尾部报错 | 若仍失败，看 `.backend.log` 尾部的 bind/依赖错误；在 DSH 等作业对象里，CLI 拉起的后端会随命令结束被回收，改用常驻后台启动 |
-| 改 `omni/**/Kconfig` 后 `omni build` 仍用旧配置 | 0.46.0 之前没有把 Kconfig 挂进 `CMAKE_CONFIGURE_DEPENDS` | 0.46.0 起 `config generate` 会写 `kconfig_sources.txt`，构建目录自动重配；清单缺失（旧 CLI）会告警并退回遍历 |
-| `omni config sync-keil` 报「找到多个 .config」 | 不传 `-b` 时按 `--config-dir` → `boards/<b>/config` → `build/<b>/cbuild` → `build/<b>/<c>/<t>/config` → 工程根 查找，多块板都生成过就会命中多个 | 补 `-b/--board` 或 `--config-dir` 指定 |
-| menuconfig 改完下次 `config generate` 又变回去 | 0.44.0 之前只改 `.config`，configure 会重建它 | 0.44.0 起保存后把改动写进 `boards/<board>/board.conf` 的受管块；`--no-save` 才会丢 |
+| 改 `omni/**/Kconfig` 后 `omni build` 仍用旧配置 | CMake 只在登记依赖变化时重配 | 运行 `omni build ... --configure-only` 或带 `--cmake`；`kconfig_sources.txt` 由 omni-embedded 的 `configgen.py` 写在构建目录 |
+| `omni build -t menuconfig` 报需要交互式终端或拒绝 `--json`/`--quiet` | menuconfig target 是 curses 交互界面，非交互下不阻塞 | 在 PowerShell/CMD 运行；CI 直接改 `prj.conf` / `<board>_defconfig` 后构建。Windows 缺 curses 时给 CMake 的 Python 装 `windows-curses` |
+| menuconfig 改完下次 configure 又变回去 | 只改生成的 `.config` 不会被 CMake 当作输入 | omni-embedded 的 `kconfig_menu.py` 把实际改动写回 `prj.conf`（原已设置的符号）或 `boards/<board>/board.conf` 受管块，随后 CLI 重新 configure；无 prompt 的派生符号不写回 |
 | 重插后 `rtt start` 报"未检测到控制块"，PC 反复停在 `DAL_PCD_IRQHandler` | 固件镜像/复位状态异常（多次 `Memory transfer fault` 后出现），USB 中断里打转、应用没跑到 `SEGGER_RTT_Init()`；`flash reset` 不够 | 重新 `flash program` 一次即可恢复（实测 19.5 s，107744 B） |
 
 ## 打包脚本

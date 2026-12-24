@@ -32,7 +32,7 @@ COMMAND_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
     ("Debug & Flash",
      ("probe", "target", "flash", "debug", "commander", "monitor",
       "rtt", "rtos", "device", "pack", "file", "system", "tool")),
-    ("Project Build", ("boards", "build", "config", "modules", "toolchain")),
+    ("Project Build", ("boards", "build", "modules", "toolchain")),
     ("Serial / Network / USB", ("serial", "net", "usb")),
 ]
 
@@ -249,6 +249,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _legacy_config_message(argv: list[str]) -> str:
+    """Give removed `omni config ...` invocations an actionable build target."""
+
+    base = "omni build -b <board> --project-dir <project>"
+    sub = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else "generate"
+    if sub == "generate":
+        hint = f"{base}（只刷新配置/头文件可加 --configure-only）"
+        if "--sync-keil" in argv:
+            hint += f"；Keil 导出改用 {base} -t export"
+    elif sub == "bsp":
+        hint = f"{base}（BSP 配置随 configure 自动生成）"
+    elif sub == "sync-keil":
+        hint = f"{base} -t export"
+    elif sub == "menuconfig":
+        hint = f"{base} -t menuconfig"
+    else:
+        hint = (f"{base}；Keil/cbuild 导出用 -t export，交互配置用 -t menuconfig")
+    return f"错误: `omni config` 命令已移除；请改用 `{hint}`。"
+
+
 def main(argv=None) -> int:
     # 先挂上安装目录里的 tools/：cmake/ninja/clang/gcc 的子进程都继承这份 PATH。
     toolchain.prepare_environment()
@@ -258,6 +278,9 @@ def main(argv=None) -> int:
     # Windows 控制台默认不解释 ANSI；先打开 VT，彩色输出才生效（失败则静默）。
     enable_vt()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["config"]:
+        print(_legacy_config_message(raw_argv), file=sys.stderr)
+        return 2
     parser = build_parser()
     # commander exec 用 argparse.REMAINDER 收集命令参数，尾部全局选项会被吞成命令参数；
     # 解析前把已知全局选项前移，这样 `omni commander exec "read32 ..." --timeout 15` 生效。

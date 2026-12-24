@@ -10,7 +10,7 @@
 | 操作系统 | Windows 10/11 x64（推荐） | USB 抓包与 WinUSB 请求仅 Windows；Linux/macOS 只能用串口/网络/构建等命令 |
 | Python（源码态 / wheel） | ≥ 3.9 | 单文件 `omni.exe` 自带解释器，不需要系统 Python |
 | 后端进程 | `link` 与 `bus` 两个服务 | 随 GUI 安装包分发，或从 `omni-backend` 源码启动；`omni backend start` |
-| 第三方 Python 包 | `kconfiglib`、`PyYAML` | wheel 会自动安装；仅工程配置 / `menuconfig` / 构建相关命令使用 |
+| 第三方 Python 包 | `PyYAML` | wheel 会自动安装；仅需要 YAML 的本地命令使用。交互式 `menuconfig` 由 omni-embedded 的 CMake target 提供 |
 
 后端默认由 CLI 按注册表自动发现；没有常驻后端时，一次性命令可加 `--managed`
 临时拉起。协议细节见 [backend-protocol.md](backend-protocol.md)。

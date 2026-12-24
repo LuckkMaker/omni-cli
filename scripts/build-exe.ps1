@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     构建单文件 OMNI CLI 可执行文件（omni.exe）。
 
@@ -52,10 +52,10 @@ $py = Find-Python
 
 # 构建依赖：PyInstaller + 运行期依赖（wheel 里由 pyproject 声明，exe 里需显式安装）。
 Write-Host "[build-exe] 解释器: $py" -ForegroundColor DarkGray
-& $py -c "import PyInstaller, kconfiglib, yaml" 2>$null
+& $py -c "import PyInstaller, yaml" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "[build-exe] 安装构建依赖（pyinstaller / kconfiglib / PyYAML）" -ForegroundColor Yellow
-    & $py -m pip install --quiet --disable-pip-version-check pyinstaller "kconfiglib>=14.1.0" "PyYAML>=6.0"
+    Write-Host "[build-exe] 安装构建依赖（pyinstaller / PyYAML）" -ForegroundColor Yellow
+    & $py -m pip install --quiet --disable-pip-version-check pyinstaller "PyYAML>=6.0"
     if ($LASTEXITCODE -ne 0) { throw "构建依赖安装失败" }
 }
 
@@ -72,7 +72,6 @@ $buildArgs = @(
     "--onefile",
     "--clean",
     "--collect-submodules", "omni_cli",
-    "--hidden-import", "kconfiglib",
     "--paths", $RepoRoot,
     "--distpath", $DistDir,
     "--workpath", $WorkDir,

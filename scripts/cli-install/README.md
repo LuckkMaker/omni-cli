@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 ```powershell
 omni --version
-omni config generate --board stm32f407ig
+omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
 ```
 
 ### 自定义目录 / 不修改 PATH
@@ -53,14 +53,14 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 **完全独立（不需要 OMNI Link 应用/后端）**：
 
 ```powershell
-omni config generate --board stm32f407ig
-omni config generate --board stm32f407ig --sync-keil
-omni config bsp      --board stm32f407ig
-omni config sync-keil
+omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
+omni build -b stm32f407ig --project-dir examples\basic\template -t export
+omni build -b stm32f407ig --project-dir examples\basic\template -t menuconfig
 ```
 
-`omni config` 只读取 omni-emb 仓库的 `Kconfig` / `soc` / `boards` 数据，直接生成
-`.config`、`omni_config.h`、`bsp_config.h`，并同步 Keil 工程。
+配置、`omni_config.h` 与 devicetree 生成物由 `omni build` 的 CMake configure 生成；
+Keil/cbuild 导出走 `-t export`。旧 `omni config generate|bsp|menuconfig|sync-keil`
+已移除，调用会提示迁移目标并返回退出码 2。
 
 **需要 OMNI Link 后端**：
 
@@ -76,37 +76,14 @@ portable 包不带后端。可以连接正在运行的 OMNI Link 应用后端；
 
 ## `menuconfig` 说明
 
-`omni config menuconfig` 的交互界面由 `kconfiglib` 的 `menuconfig` 命令提供。
-portable 包不包含 `menuconfig.exe`；因此：
+`omni build ... -t menuconfig` 触发 omni-embedded 的 CMake `menuconfig` target；交互界面
+使用该仓随附的 `kconfiglib`/`menuconfig`，由 CMake 所用的 Python 运行。
+Windows 上需要给该 Python 安装 `windows-curses`。改动会写回 `prj.conf` 或
+`boards/<board>/board.conf` 的受管块，随后 CLI 重新 configure。
+该命令需要交互式终端，不支持 `--json`/`--quiet`，CI 请直接修改配置片段。
 
-- 只做 `generate` / `bsp` / `sync-keil`：不需要额外依赖；
-- 需要交互式 `menuconfig`：请安装同版本 wheel（发布页提供），
-  或使用已安装的 OMNI Link 应用/带 `kconfiglib` 的 Python 环境。
-
-wheel 安装会自动提供 `menuconfig` 命令：
-
-```powershell
-# 在 wheel 所在目录执行
-python -m pip install .\omni_cli-{{VERSION}}-py3-none-any.whl
-# 或
-uv tool install --from .\omni_cli-{{VERSION}}-py3-none-any.whl omni-cli
-```
-
-## 用于 Keil / CMSIS 构建钩子
-
-启动器 `omni_config.py` 会按以下顺序查找 CLI：
-
-1. `--cli PATH`
-2. `OMNI_CLI`
-3. PATH 中的 `omni` / `omni.exe`
-
-安装后 `omni` 已在用户 PATH 中，构建钩子可以直接使用：
-
-```text
-python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407ig --sync-keil
-```
-
-如果机器上同时装了旧版 OMNI Link，请确认 `OMNI_CLI` 没有指向旧版 `omni.exe`。
+Keil/cbuild 构建钩子应使用 `omni build ... -t export` 刷新导出物；旧
+`omni_config.py ... config --sync-keil` 启动器路径已随 `omni config` 一起移除。
 
 ## 校验
 
