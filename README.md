@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.61.0**（新增 `omni usb dfu`，通过 WinUSB 自动绑定访问 DFU 设备，适配 bus 后端 0.6.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.62.0**（Monitor 新增 `rtt_plus` 模式，适配 link 后端 0.6.0；同时包含 `omni usb dfu`、适配 bus 后端 0.6.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
