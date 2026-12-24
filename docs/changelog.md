@@ -5,6 +5,10 @@
 
 ## 0.61.0（2026-12-24）
 
+- Monitor 新增 `rtt_plus`（RTT+）模式：`monitor start --transport rtt_plus` 由固件提供
+  `omni_monitor_data`/`omni_monitor_config` 通道，上位机下发当前变量表并校验应答后接收
+  带帧头、微秒时间戳和原始类型的样本；`rtt` 旧帧协议与 `swd`（HSS）保持不变。
+  `monitor status` 增加 `transport` 与 `rtt_plus` 通道/丢帧/重同步统计；`--json` 直出后端字段。
 - 新增 `omni usb dfu` 命令组：`list`、`open`、`close`、`status`、`detach`、`download`、`upload`、`leave`。
   CLI 只做薄 HTTP 封装，DFU 1.1 + DfuSe 状态机与 WinUSB 控制传输由 bus 后端完成。
   `open` 自动选择 DFU 接口；`download`/`upload` 支持二进制文件，`--json` 返回原始结果。

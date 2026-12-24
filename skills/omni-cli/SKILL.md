@@ -520,7 +520,7 @@ omni usb test list --schema                          # 自定义用例格式
 | `rtos status --json` | `success`、`detected`、`rtos.id` / `.name`、`halted`、`scheduler_running`、`stack_supported`、`count`；未检测到时有 `reason` |
 | `rtos list --json` | 与 `status` 相同，另含 `total`（过滤前总数）与 `tasks[]`：`id`、`name`、`state`、`state_kind`、`state_id`、`priority`、`current`、`sp`、`description`、`kind`、`stack` |
 | `rtos show --json` | 与 `list` 相同，另含 `task`（单任务对象） |
-| `monitor status --json` | `running`、`rate_hz`、`actual_rate_hz`、`variable_count`、`buffer_size`、`latest_t_ms` |
+| `monitor status --json` | `running`、`transport`（`swd`/`rtt`/`rtt_plus`）、`rate_hz`、`actual_rate_hz`、`variable_count`、`buffer_size`、`latest_t_ms`；RTT+ 另有 `rtt_plus.configured`、通道名、`missing_frames`/`malformed_frames` |
 | `monitor read --json` | `segments[].vars[]`、`segments[].samples[].t_ms` / `.values[]`；`--follow --json` 每行是 `{t_ms, values}` 的 JSONL |
 
 退出码：`0` 成功、`1` 业务/运行失败、`2` 用法错误（含多目标未指定 `-b`）；`omni_config.py` 启动器环境问题返回 `3`。

@@ -15,6 +15,7 @@ from ..runtime import finish, run_command
 from ..util import parse_int, require_uid
 
 _TYPE_CHOICES = ["int8", "uint8", "int16", "uint16", "int32", "uint32", "float"]
+_TRANSPORT_LABELS = {"swd": "HSS", "rtt": "RTT", "rtt_plus": "RTT+"}
 
 
 def add_parser(sub):
@@ -77,8 +78,9 @@ def add_parser(sub):
     s.add_argument("--rate", type=float, default=1000.0,
                    help="采样率 Hz（默认 1000）；高于变量刷新率时同一值会重复出现")
     s.add_argument("--max-points", type=int, default=300000, help="最大采样点数")
-    s.add_argument("--transport", default="swd", choices=["swd", "rtt"],
-                   help="采样通道（默认 swd）")
+    s.add_argument("--transport", default="swd",
+                   choices=["swd", "rtt", "rtt_plus"],
+                   help="采样模式：swd=HSS 轮询（默认）、rtt=RTT 帧、rtt_plus=RTT+")
     s.set_defaults(func=run_command(_start))
 
     for name, help_ in (("stop", "停止采样"), ("pause", "暂停采样"), ("resume", "恢复采样")):
@@ -135,15 +137,28 @@ def _status(c: ApiClient, args):
     if args.json_:
         finish(args, data, "")
         return 0
+    transport = data.get("transport", "swd")
     lines = [
         ("运行中", data.get("running")),
         ("已暂停", data.get("paused")),
         ("探针连接", data.get("connected")),
+        ("采样模式", f"{_TRANSPORT_LABELS.get(transport, transport)} ({transport})"),
         ("采样率", f"{data.get('rate_hz')} Hz（实际 {data.get('actual_rate_hz')} Hz）"),
         ("变量数", data.get("variable_count")),
         ("ELF 已加载", data.get("elf_loaded")),
         ("缓冲点数", data.get("buffer_size")),
     ]
+    plus = data.get("rtt_plus")
+    if plus:
+        lines.extend([
+            ("RTT+ 配置", "已配置" if plus.get("configured") else "未配置"),
+            ("RTT+ 通道", f"{plus.get('data_channel') or '-'} / "
+                           f"{plus.get('config_channel') or '-'}"),
+            ("RTT+ 丢帧/异常", f"{plus.get('missing_frames', 0)} / "
+                               f"{plus.get('malformed_frames', 0)}"),
+        ])
+        if plus.get("last_error"):
+            lines.append(("RTT+ 最近错误", plus.get("last_error")))
     print("\n".join(f"  {k}: {v}" for k, v in lines))
     return 0
 
@@ -383,7 +398,8 @@ def _start(c: ApiClient, args):
     if args.json_:
         finish(args, data, "")
         return 0
-    print(f"采样已启动: {args.rate:g} Hz，通道 {args.transport}")
+    label = _TRANSPORT_LABELS.get(args.transport, args.transport)
+    print(f"采样已启动: {args.rate:g} Hz，模式 {label} ({args.transport})")
     if args.transport == "swd":
         print(
             "提示: 目标进入 WFI/低功耗（PRIMASK/低功耗模式）时 SWD 采样可能一直读到 0；\n"

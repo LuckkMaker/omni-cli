@@ -979,7 +979,7 @@ CMSIS-FreeRTOS 共用同一插件。任务优先级保留 RTOS 原始数值语�
 | `var add --symbol <name> [--index N]` | 按符号添加；数组必须给 `--index` |
 | `var add --name N --address A --type T` | 手工地址添加（`--index` 可用于数组元素） |
 | `var rm <id>` / `var set <id> --value V` | 删除变量 / 写回目标内存 |
-| `start` / `stop` / `pause` / `resume` | 采样控制（`--rate` / `--max-points` / `--transport swd\|rtt`） |
+| `start` / `stop` / `pause` / `resume` | 采样控制（`--rate` / `--max-points` / `--transport swd\|rtt\|rtt_plus`；`swd` 即 HSS，`rtt_plus` 为 RTT+ 配置握手模式） |
 | `device run\|halt\|reset\|state` | 目标内核控制（`reset --no-run` 复位后暂停） |
 | `read` | 读取落盘样本（`--start-ms` / `--end-ms` / `--limit` / `--max-points`） |
 | `read --follow` | 持续跟踪新样本（`--interval` / `--duration`，Ctrl+C 结束） |
@@ -1005,8 +1005,9 @@ omni monitor stop
 > ℹ️ 采样数据落盘后 `read/export` 可跨会话读取；后端在读取前会 flush 当前文件，
 > 因此采样进行中也能看到最新样本。
 >
-> ℹ️ SWD 采样在目标进入 WFI/低功耗时可能一直读到 0；`monitor start --transport swd`
-> 会提示改用 `--transport rtt`（固件需周期刷新变量）或先 `monitor device halt`。
+> ℹ️ SWD（HSS）采样在目标进入 WFI/低功耗时可能一直读到 0；`monitor start --transport swd`
+> 会提示改用 `--transport rtt`（固件按旧帧周期推送）或 `--transport rtt_plus`（固件实现
+> `omni_monitor_data`/`omni_monitor_config` 配置握手），或先 `monitor device halt`。
 
 ### `device` — 设备应用库
 

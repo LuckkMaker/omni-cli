@@ -301,6 +301,8 @@ def test_parser() -> None:
     parser = build_parser()
     args = parser.parse_args(["monitor", "start", "--rate", "500", "--transport", "rtt"])
     check("monitor start 解析", args.rate == 500 and args.transport == "rtt")
+    args = parser.parse_args(["monitor", "start", "--transport", "rtt_plus"])
+    check("monitor start 解析 rtt_plus", args.transport == "rtt_plus")
 
     args = parser.parse_args([
         "monitor", "var", "add", "--symbol", "g_counter", "--index", "2",
@@ -317,6 +319,40 @@ def test_parser() -> None:
     check("read follow 解析", args.follow and args.duration == 3)
 
 
+def test_status_and_start_rtt_plus() -> None:
+    print("== 8. RTT+ status/start ==")
+    from omni_cli.commands import monitor
+
+    status = {
+        "running": True, "paused": False, "connected": True,
+        "transport": "rtt_plus", "rate_hz": 1000, "actual_rate_hz": 950.5,
+        "variable_count": 3, "elf_loaded": True, "buffer_size": 100,
+        "rtt_plus": {
+            "configured": True, "data_channel": "omni_monitor_data",
+            "config_channel": "omni_monitor_config", "missing_frames": 2,
+            "malformed_frames": 1, "last_error": None,
+        },
+    }
+    stub = StubClient(get_result=status)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = monitor._status(stub, _args(json_=False))
+    out = buf.getvalue()
+    check("status 展示 RTT+ 模式和通道",
+          rc == 0 and "RTT+" in out and "omni_monitor_data" in out, out)
+    check("status 展示 RTT+ 丢帧", "缺失" in out or "2 / 1" in out, out)
+
+    stub = StubClient(post_result={"success": True, "rate_hz": 100,
+                                  "transport": "rtt_plus"})
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = monitor._start(stub, _args(rate=100.0, max_points=300000,
+                                        transport="rtt_plus", json_=False))
+    check("start 请求 transport=rtt_plus",
+          rc == 0 and stub.calls[0][2]["transport"] == "rtt_plus", str(stub.calls))
+    check("start 输出 RTT+ 模式", "RTT+" in buf.getvalue(), buf.getvalue())
+
+
 def main() -> int:
     from omni_cli.formatting import configure_stdio
     configure_stdio()
@@ -327,6 +363,7 @@ def main() -> int:
     test_export()
     test_device_reset()
     test_parser()
+    test_status_and_start_rtt_plus()
 
     print()
     if failures:
