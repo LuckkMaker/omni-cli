@@ -80,7 +80,7 @@ def add_parser(sub):
     s.add_argument("--max-points", type=int, default=300000, help="最大采样点数")
     s.add_argument("--transport", default="swd",
                    choices=["swd", "rtt", "rtt_plus"],
-                   help="采样模式：swd=HSS 轮询（默认）、rtt=RTT 帧、rtt_plus=RTT+")
+                   help="采样模式：swd=HSS、rtt=RTT（旧 OMNI 帧或 J-Scope 通道）、rtt_plus=RTT+（OMNI v1 或 J-Scope）")
     s.set_defaults(func=run_command(_start))
 
     for name, help_ in (("stop", "停止采样"), ("pause", "暂停采样"), ("resume", "恢复采样")):

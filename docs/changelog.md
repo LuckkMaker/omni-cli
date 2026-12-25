@@ -3,6 +3,16 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.64.0（2026-12-25）
+
+- Monitor `rtt` / `rtt_plus` 支持 J-Scope 兼容固件：
+  - `--transport rtt` 支持 `JScope_I4...` / `JScope_T4...` 通道名和裸样本；旧 OMNI
+    channel 0 帧继续支持，J-Scope RTT 仍按添加顺序要求相同数量的变量；
+  - `--transport rtt_plus` 支持 `JScope_Data_t` / `JScope_Config` 配置握手和固定帧长
+    样本；旧 OMNI v1 继续支持，无 seq 时 `missing_frames=0`；
+  - 帮助与 README 同步 J-Scope 兼容说明。
+- 配套 link 后端 ≥ **0.7.0**；`BACKEND_MIN_VERSION` 的 link 基线调整为 **0.7.0**。
+
 ## 0.63.0（2026-12-25）
 
 - 「OMNI CLI Shell」横幅精简：去掉管理员状态行与两条抓包示例，`omni --help` 的提示改为

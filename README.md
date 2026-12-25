@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.63.0**（精简「OMNI CLI Shell」横幅并对齐 USB 抓包权限文案，清理已移除命令的残留说明）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.64.0**（Monitor 兼容 J-Scope RTT / RTT-Plus 固件，适配 link 后端 0.7.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -1008,8 +1008,9 @@ omni monitor stop
 > 因此采样进行中也能看到最新样本。
 >
 > ℹ️ SWD（HSS）采样在目标进入 WFI/低功耗时可能一直读到 0；`monitor start --transport swd`
-> 会提示改用 `--transport rtt`（固件按旧帧周期推送）或 `--transport rtt_plus`（固件实现
-> `omni_monitor_data`/`omni_monitor_config` 配置握手），或先 `monitor device halt`。
+> 会提示改用 `--transport rtt`（旧 OMNI 帧或 J-Scope RTT 通道；J-Scope 旧模式按通道顺序
+> 添加变量）或 `--transport rtt_plus`（OMNI v1 或 J-Scope
+> `JScope_Data_t`/`JScope_Config` 配置握手），或先 `monitor device halt`。
 
 ### `device` — 设备应用库
 
