@@ -3,6 +3,19 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.63.0（2026-12-25）
+
+- 「OMNI CLI Shell」横幅精简：去掉管理员状态行与两条抓包示例，`omni --help` 的提示改为
+  「查看帮助」；后端状态改为同时显示 link 与 bus（运行中给端口/pid/版本，未运行直接给
+  `omni backend start <服务>`，僵死给 `omni backend stop <服务>`）。
+- USB 抓包文案与 0.51.0 起「普通用户直接抓、被拒再提权」的行为对齐：`usb capture start`
+  帮助、`usb -h` 示例、`usb doctor` 下一步与 `not_elevated` 提示不再笼统写「需要管理员」，
+  明确提权对象是 bus 后端（在管理员终端重启）；`winusb --capture` 找不到 hub 时不再误报
+  需要管理员终端。
+- 清理已移除命令的残留说明：`boards sync` 的 `next` 提示改为 `omni build --configure-only`；
+  README 中 `omni config` 的本地命令、环境变量与退出码说明改为 `omni build` / `boards` /
+  `modules` / `toolchain`；`usb -h` 示例改用内置回归用例 `--case`。
+
 ## 0.62.0（2026-12-24）
 
 - Monitor 新增 `rtt_plus`（RTT+）模式：`monitor start --transport rtt_plus` 由固件提供

@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.62.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.63.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.62.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.60.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.63.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
 | 后端版本基线 | link `0.6.0` / bus `0.6.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -55,15 +55,15 @@ omni toolchain          # cmake/ninja/编译器最终解析来源
 调试阶段**不要**打包安装，两边都走源码：
 
 ```powershell
-# 管理员 PowerShell，omni-cli 仓库根
+# PowerShell（普通权限即可；USBPcapCMD 拒绝访问时再用管理员终端），omni-cli 仓库根
 .\scripts\dev-bus.ps1          # 停掉现有后端，改用 omni-backend/bus/server.py
 python -m omni_cli usb capture bind --device USBPcap1
 python -m omni_cli usb capture transfers --follow
 ```
 
 装好 CLI 后，开始菜单的「OMNI CLI Shell」就是终端入口（等价 ESP-IDF Command Prompt）：
-打开即是一个已配置好 PATH 的终端，`omni` 直接可用；USB 抓包右键该快捷方式选
-「以管理员身份运行」。它会优先在 Windows Terminal 里打开——conhost 的滚动历史会被新输出
+打开即是一个已配置好 PATH 的终端，`omni` 直接可用，横幅显示 CLI 路径与 link / bus
+后端状态。它会优先在 Windows Terminal 里打开——conhost 的滚动历史会被新输出
 顶走，WT 不会，`--follow` 时往上翻才看得住；想留在当前控制台加 `-NoTerminal`。
 源码调试时也可以直接 `powershell -NoExit -File scripts\omni-shell.ps1`
 （此时 `omni` 指向 `python -m omni_cli`）。
@@ -356,7 +356,7 @@ omni usb dfu download --id rt --address 0x08020000 --file app.bin
 omni usb doctor                                  # 环境诊断（USBPcap / 管理员 / WinUSB）
 omni usb capture bind --device USBPcap1          # 绑定默认 root hub（之后 start 不用 --device）
 omni usb capture unbind                          # 取消绑定
-omni usb capture start --device '\\.\USBPcap1'   # 管理员；多 root hub 时必须指定
+omni usb capture start --device '\\.\USBPcap1'   # 普通权限直接抓；多 root hub 时必须指定
 omni usb capture transfers                       # URB 列表，带「数据」列（8 字节/行）
 omni usb capture transfers --follow              # 实时滚动（Ctrl+C 结束）
 omni usb capture transfers --data-per-line 16    # 宽终端可放宽到 16 字节/行
@@ -382,8 +382,8 @@ omni usb capture save --out session.pcap
   `--data-bytes N` 控制显示字节数（默认 64，0=隐藏）。列表里的数据是后端预览（前 64 字节），
   完整内容用 `detail`；零长度传输显示 `-`。
 - **先直接抓，被拒再提权**：USBPcap 1.5.4 起普通用户可抓，`capture start` 先照常执行；
-  USBPcapCMD 报 access denied（后端 `not_elevated`）时再以管理员身份重开终端。权限检查在
-  后端进程里，客户端提权不会改变已常驻后端的权限，必要时从管理员终端重启 bus 后端。
+  USBPcapCMD 报 access denied（后端 `not_elevated`）时再从管理员终端重启 bus 后端。权限
+  检查在后端进程里，客户端提权不会改变已常驻后端的权限。
 - 列表接口不返回 `dataHex` 的旧后端，数据列显示 `-` 并在 stderr 提示升级后端。
 - 总线状态：USBPcap 只抓 URB，**suspend/resume 不是 URB、抓不到**；reset 可看 hub 的
   `SET_FEATURE(PORT_RESET, port N)`，或 `URB` 行里的 `RESET_PIPE` /
@@ -452,7 +452,7 @@ omni usb cdc stress --size 4096 --count 500     # 吞吐 + 一致性
 ```
 
 `--capture` 可在 `winusb control/echo` 上同时启停 USBPcap，并核对本次请求产生的 URB
-（需要管理员终端）。
+（USBPcapCMD 拒绝访问时再从管理员终端重启 bus 后端）。
 
 ### 回归用例
 

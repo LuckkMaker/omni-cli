@@ -118,8 +118,8 @@ def _resolve_omni_root(args) -> str:
 def _resolve_board(args) -> tuple[context.ProjectContext, BoardSpec]:
     """解析工程与板名。
 
-    与 ``omni config`` 不同，``boards check/sync`` 允许板目录尚不存在（脚手架场景），
-    因此不要求工程 ``boards/<board>`` 已存在，只要求框架里有对应 ``board.yml``。
+    ``boards check/sync`` 允许板目录尚不存在（脚手架场景），因此不要求工程
+    ``boards/<board>`` 已存在，只要求框架里有对应 ``board.yml``。
     """
 
     ctx = context.resolve_context(

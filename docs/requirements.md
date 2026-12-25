@@ -27,7 +27,7 @@
 | **USB HID 报告**（M3b 已实现） | 无额外组件（系统 HID 驱动）；设备被独占时打不开 | `omni usb hid list` 为空 / `hid_busy` |
 | **USB WinUSB 请求**（M3c 已实现） | 接口需绑定 WinUSB（MS OS 2.0 描述符或 INF）；WinUSB 不支持等时传输 | `omni usb winusb list` 为空 / `winusb_not_found` |
 | **USB 请求（旧：任意设备）** | 已被 WinUSB/HID/CDC 三条通道替代；任意设备需 UsbDk/自研驱动（见 `usb-raw-access.md`） | — |
-| **USB 抓包**（M1 已实现） | [USBPcap](https://desowin.org/usbpcap/) 1.5.4+（官方安装器，装完重启）；**管理员终端** | `omni usb doctor` 报未安装 / 非管理员，并给出下一步 |
+| **USB 抓包**（M1 已实现） | [USBPcap](https://desowin.org/usbpcap/) 1.5.4+（官方安装器，装完重启）；普通用户可直接抓，USBPcapCMD 拒绝访问时再从管理员终端重启 bus 后端 | `omni usb doctor` 报未安装 / 后端未提权，并给出下一步 |
 | **USB 测试**（M4a/M4b 已实现） | 离线 pcap 用例无额外组件；真机动作需要对应通道（WinUSB 绑定 / HID 驱动 / CDC 串口） | `test run` 报 `pcap 不存在`、`winusb_not_found` 或用例格式错误 |
 
 USB 请求不需要管理员权限，但 WinUSB 接口是**独占**的：Keil、厂商工具或其他
@@ -54,7 +54,7 @@ omni usb doctor                # USBPcap / 管理员 / WinUSB 环境
 | `omni usb list` 里有设备但 `omni usb winusb list` 为空 | 接口 GUID 与固件不一致，或 WinUSB 未绑定 | 检查 MS OS 2.0 描述符 / INF |
 | `omni usb winusb open` 报拒绝访问 | 设备被其他进程独占 | 关闭 Keil / 厂商工具 / 已打开的 GUI 会话 |
 | `capture start` 报 `usbpcap_not_found` | 未装 USBPcap | 安装官方包并重启；或用 `--usbpcap-path` |
-| `capture start` 报 `not_elevated` | 终端非管理员 | 以管理员身份重开终端 |
+| `capture start` 报 `not_elevated` | bus 后端未提权（USBPcapCMD 拒绝访问） | 从管理员终端执行 `omni backend stop bus` 再 `omni backend start bus` |
 | 抓包有设备无数据 | 抓包晚于枚举 | 先 `capture start` 再插拔设备 |
 | USB 3 设备抓不到 | USBPcap 对部分 xHCI root hub 支持有限 | 换 USB 2.0 端口 / 外接 USB 2.0 hub |
 

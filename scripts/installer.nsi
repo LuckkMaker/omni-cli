@@ -75,7 +75,7 @@ Section "OMNI CLI" SecMain
   File /oname=LICENSE "${SCRIPT_DIR}\..\LICENSE"
 
   ; 开始菜单里的「OMNI CLI Shell」：打开已配置好 omni 的终端（类似 ESP-IDF Command Prompt）。
-  ; USB 抓包需要管理员权限，右键该快捷方式选“以管理员身份运行”即可。
+  ; 打开后显示 CLI 路径与 link / bus 后端状态，提示 `omni --help` 查看帮助。
   CreateDirectory "$SMPROGRAMS\OMNI CLI"
   CreateShortCut "$SMPROGRAMS\OMNI CLI\OMNI CLI Shell.lnk" "${POWERSHELL}" \
     '-NoLogo -NoExit -ExecutionPolicy Bypass -File "$INSTDIR\omni-shell.ps1"' \

@@ -36,7 +36,7 @@ from .serial import _parse_hex
 
 #: 失败码 → 可执行的下一步
 _HINTS = {
-    "not_elevated": "USBPcapCMD 拒绝访问：以管理员身份重新打开终端后重试。",
+    "not_elevated": "USBPcapCMD 拒绝访问：在管理员终端执行 `omni backend stop bus` 再 `omni backend start bus` 后重试。",
     "usbpcap_not_found": "未找到 USBPcapCMD.exe：安装 USBPcap 并重启，"
     "或用 --usbpcap-path 指定路径。",
     "capture_already_running": "已有捕获在运行：先执行 `omni usb capture stop`。",
@@ -351,7 +351,7 @@ def _environment_text(env: dict, bound: str | None = None, show_bound: bool = Fa
     elif not env.get("elevated"):
         lines.append(
             "下一步: 直接执行 capture start（USBPcap 1.5.4 普通用户也能抓）；"
-            "若 USBPcapCMD 报 access denied，再以管理员身份重开终端。"
+            "若 USBPcapCMD 报 access denied，再从管理员终端重启 bus 后端。"
         )
     elif not devices:
         lines.append("下一步: 确认 USBPcap 驱动已随安装程序写入（必要时重启）。")
@@ -2460,7 +2460,7 @@ def _capture_hub(c: ApiClient, wanted: str | None) -> tuple[str | None, str]:
 def _capture_begin(c: ApiClient, args) -> tuple[int | None, int]:
     hub, problem = _capture_hub(c, args.capture_device)
     if hub is None:
-        return None, ctx_error(problem + "\n  抓包需要管理员终端（与 `omni usb capture start` 一致）。")
+        return None, ctx_error(problem)
     started = c.post("/api/usb/capture/start", {"device_id": hub})
     if not started.get("success", True):
         return None, _failure(started, "启动抓包失败（--capture）")
@@ -2873,9 +2873,10 @@ def add_parser(sub):
             "  omni usb dfu download --address 0x08020000 --file app.bin\n"
             "  omni usb hid list\n"
             "  omni usb cdc list\n"
-            "  omni usb test run --file case.json --json\n"
+            "  omni usb test run --case enumeration --set pcap=captures/enum.pcap\n"
             "\n"
-            "抓包需要安装 USBPcap 并以管理员身份运行；描述符与请求功能不需要。"
+            "抓包需要安装 USBPcap（1.5.4 起普通用户可直接抓，USBPcapCMD 拒绝访问时再从管理员终端重启 bus 后端）；"
+            "描述符与请求功能不需要。"
         ),
     )
     ps = p.add_subparsers(dest="usb_sub", metavar="<sub>")
@@ -2943,7 +2944,7 @@ def add_parser(sub):
     s = cs.add_parser("unbind", parents=[common_parser()], help="取消 root hub 绑定")
     s.set_defaults(func=run_command(_capture_unbind))
 
-    s = cs.add_parser("start", parents=[common_parser()], help="开始抓包（需要管理员）")
+    s = cs.add_parser("start", parents=[common_parser()], help="开始抓包（USBPcapCMD 拒绝访问时再提权）")
     s.add_argument("--device", help="root hub，如 \\\\.\\USBPcap1（省略时用 capture bind 的绑定，或唯一时自动选择）")
     s.add_argument("--snaplen", type=int, help="快照长度（默认由后端决定）")
     s.add_argument("--bufferlen", type=int, help="USBPcap 内部缓冲（4096..134217728）")

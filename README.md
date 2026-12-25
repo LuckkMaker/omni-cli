@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.62.0**（Monitor 新增 `rtt_plus` 模式，适配 link 后端 0.6.0；同时包含 `omni usb dfu`、适配 bus 后端 0.6.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.63.0**（精简「OMNI CLI Shell」横幅并对齐 USB 抓包权限文案，清理已移除命令的残留说明）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -130,8 +130,9 @@ zip 内包含 `omni.exe`、`README.md`、`LICENSE`、`install.ps1`、`uninstall.
   -PfxPath .\certs\omni.pfx -PfxPassword "******" -RequireSigned
 ```
 
-> portable zip 不包含调试后端；`omni config` 可独立使用，`probe/flash/debug/rtt`
-> 需要已安装的 OMNI Link 后端或 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
+> portable zip 不包含调试后端；`omni build`、`boards`、`modules`、`toolchain` 等本地命令
+> 可独立使用，`probe/flash/debug/rtt` 需要已安装的 OMNI Link 后端或
+> `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
 
 ### 方式四：GUI 集成（已取消内置）
 
@@ -156,8 +157,8 @@ OMNI Link / OMNI Bus **不再内置** CLI：安装包只带各自后端，`omni`
 - 按用户安装到 `%LOCALAPPDATA%\Programs\OMNI CLI\bin`，无需管理员；
 - 自动把该目录加入用户 PATH，卸载时移除；
 - 在开始菜单创建「OMNI CLI Shell」：打开即是一个已配置好 `omni` 的终端（类似 ESP-IDF
-  Command Prompt），优先在 Windows Terminal 中打开（滚动历史不会被打断），USB 抓包右键
-  该快捷方式选「以管理员身份运行」；
+  Command Prompt），优先在 Windows Terminal 中打开（滚动历史不会被打断），横幅显示
+  CLI 路径与 link / bus 后端状态；
 - 在「应用和功能」里注册卸载项，支持静默安装/卸载（`/S`）；
 - `makensis` 找不到时自动使用 electron-builder 缓存，也可用 `-NsisPath` 指定。
 
@@ -210,8 +211,9 @@ omni backend stop
 | `--quiet` | 不输出内容，仅设置退出码 |
 | `--timeout SEC` | 后端 HTTP 超时秒数（默认 30；`flash program/erase` 默认 180，`verify/blank-check/read/fill` 默认 120） |
 
-> `omni config` 是本地命令，只使用 `--json` / `--quiet`，**不接受** `--backend-port` /
-> `--managed` / `--timeout`；它另有 `--project-dir` / `--omni-root` / `-b/--board` 等上下文选项。
+> `omni build`、`boards`、`modules`、`toolchain` 等本地命令只使用 `--json` / `--quiet`
+> （`toolchain` 只有 `--json`），**不接受** `--backend-port` / `--managed` / `--timeout`；
+> `build` / `boards` 另有 `--project-dir` / `--omni-root` / `-b/--board` 等上下文选项。
 >
 > ℹ️ `omni commander exec` 的命令参数用 `REMAINDER` 收集。为兼容常见写法，CLI 解析前会把
 > 命令之后出现的**已知全局选项**（`--uid` / `--backend-port` / `--timeout` / `--managed` /
@@ -347,7 +349,7 @@ omni net tcp-client auto-send stop        # 返回发送/失败计数
 | 子命令 | 说明 |
 | --- | --- |
 | `list` | 列出 VID:PID、描述、驱动、所属 USBPcap hub 与动态 USB 地址；`--all` 按 hub 显示树形视图，`--json` 用 `captureAddresses` 数组返回地址 |
-| `capture start/stop/status` | 启停 USBPcap 实时抓包并查看统计；USBPcap 1.5.4 起普通用户可直接抓，USBPcapCMD 报 access denied 时再提权 |
+| `capture start/stop/status` | 启停 USBPcap 实时抓包并查看统计；USBPcap 1.5.4 起普通用户可直接抓，USBPcapCMD 报 access denied 时再从管理员终端重启 bus 后端 |
 | `capture transfers/detail/devices` | 跟踪传输、查看单条详情、查看抓包重建的描述符设备树 |
 | `desc` / `winusb` / `dfu` / `hid` / `cdc` / `test` | 解析与生成描述符（BOS / MS OS 2.0 含人读摘要）、通过对应驱动收发、运行 USB 回归用例 |
 
@@ -1100,7 +1102,7 @@ omni rtt stop --uid 852001270
 | --- | --- |
 | `0` | 成功 |
 | `1` | 业务失败或运行错误（错误信息输出到 stderr，前缀 `错误:`） |
-| `2` | 用法错误：未指定子命令、`argparse` 参数错误、多目标未指定 `-b/--board`；`omni config` 的 `--stop-on-change` 检测到 Keil 工程变化时也返回 2 |
+| `2` | 用法错误：未指定子命令、`argparse` 参数错误、多目标未指定 `-b/--board`；`build -t menuconfig` 在非交互终端或带 `--json`/`--quiet`、`modules generate --check` 检测到漂移时也返回 2 |
 | `3` | `omni_config.py` 启动器环境错误：找不到 `omni` 或版本过低 |
 
 脚本中判断后端是否存活：
@@ -1141,9 +1143,9 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 | `OMNI_BACKEND_DIR` | 后端根目录（含 `server.py`）。wheel 安装后用于定位后端 |
 | `OMNI_BACKEND_SERVER` | 直接指定 `server.py` 路径，优先级最高 |
 | `OMNI_BACKEND_PORT` | 后端端口覆盖（与 Electron 主进程一致） |
-| `OMNI_PROJECT_DIR` | `omni config` 的工程根目录覆盖 |
-| `OMNI_EMB_ROOT` / `OMNI_ROOT` | `omni config` 的 omni 框架根目录覆盖（接受仓库根或 `omni/`） |
-| `OMNI_BOARD` | `omni config` 的默认板级目标 |
+| `OMNI_PROJECT_DIR` | 本地构建命令的工程根目录覆盖 |
+| `OMNI_EMB_ROOT` / `OMNI_ROOT` | 本地构建命令的 omni 框架根目录覆盖（接受仓库根或 `omni/`） |
+| `OMNI_BOARD` | 本地构建命令的默认板级目标 |
 | `OMNI_CLI` | `omni_config.py` 启动器查找的 `omni` 可执行文件/目录 |
 | `OMNI_PROJECT_SKIP_VERSION_CHECK` | 设为 `1` 时启动器跳过版本检查 |
 
