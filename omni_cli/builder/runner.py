@@ -517,6 +517,13 @@ def run_build(
                 code=1,
             )
         compiler_args.append(f"-DCMAKE_C_COMPILER={cc}")
+        esptool = omni_toolchain.resolve_tool("esptool")
+        if not esptool:
+            raise ProjectError(
+                "未找到 esptool：设置 OMNI_ESPTOOL 或 IDF_TOOLS_PATH 后重试。",
+                code=1,
+            )
+        compiler_args.append(f"-DOMNI_ESPTOOL={esptool}")
 
     cache_file = os.path.join(build_dir, "CMakeCache.txt")
     need_configure = (
