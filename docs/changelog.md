@@ -3,6 +3,19 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.65.0（2026-12-26）
+
+- 新增 **`omni build -c xtensa`** 构建档：使用 `xtensa.cmake` 工具链文件，GCC 取自
+  `OMNI_XTENSA_GCC` 或 `IDF_TOOLS_PATH/tools/xtensa-esp-elf/<ver>/xtensa-esp-elf/bin`
+  （多版本按 `esp-<major>.<minor>.<patch>` 选最新）；GNU size 输出与 GNU ld map 内存区域
+  解析同时适用于 Xtensa；`stack-report` 暂不支持 xtensa（明确报错，AC6/GCC/Clang 不变）。
+- `omni toolchain [--json]` 新增 `xtensa-esp32s3-elf-gcc` / `xtensa-esp32s3-elf-size` /
+  `xtensa-esp32s3-elf-objcopy` / `esptool`；来源可标为 `idf`（`IDF_TOOLS_PATH`）。
+  `OMNI_XTENSA_GCC` 可指向 exe 或 bin 目录；`OMNI_ESPTOOL` 覆盖 esptool；
+  `esptool` 从 `IDF_TOOLS_PATH/python_env/*/Scripts/esptool.exe` 选最新 env。
+- 新增 `tests/test_toolchain.py` 的 Xtensa 发现/覆盖用例与 `test_build_cli.py` 的
+  xtensa 解析、工具链文件、GNU size 用例。ARM 的 `-c ac6/gcc/clang/ac5` 行为不变。
+
 ## 0.64.0（2026-12-25）
 
 - Monitor `rtt` / `rtt_plus` 支持 J-Scope 兼容固件：

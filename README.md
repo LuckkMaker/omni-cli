@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.64.0**（Monitor 兼容 J-Scope RTT / RTT-Plus 固件，适配 link 后端 0.7.0）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.65.0**（`omni build -c xtensa` 构建档；`omni toolchain` 支持 Xtensa GCC/size/objcopy 与 esptool 发现）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -437,7 +437,7 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t menuconfig
 | 选项 | 说明 |
 | --- | --- |
 | `-b/--board` | 板级目标（多板工程必填） |
-| `-c/--compiler` | `ac6`（默认）/ `gcc` / `clang` / `ac5`；ac6 / gcc / clang 提供工具链文件 |
+| `-c/--compiler` | `ac6`（默认）/ `gcc` / `clang` / `ac5` / `xtensa`；ac6 / gcc / clang / xtensa 提供工具链文件（xtensa 需要 `OMNI_XTENSA_GCC` 或 `IDF_TOOLS_PATH`） |
 | `--build-type` | `Debug`（默认）/ `Release` |
 | `--cmake` | 强制重新执行 CMake 配置（默认已有构建目录时跳过） |
 | `--clean` | 先删除该上下文的构建目录 |
@@ -555,11 +555,13 @@ armlink 支持 `--callgraph`（Arm Compiler 6.23 实测）。不支持时命令�
 
 ### `toolchain` — 工具解析（本地命令）
 
-显示 cmake / ninja / clang / arm-none-eabi-gcc / cbuild 的最终路径与来源：
+显示 cmake / ninja / clang / arm-none-eabi-gcc / xtensa-esp32s3-elf-gcc（含 size/objcopy）/
+esptool / cbuild 的最终路径与来源：
 
 - `env`：`OMNI_TOOLS_DIR`
 - `shared`：`OMNI_TOOLCHAIN_HOME`（默认 `%LOCALAPPDATA%\OMNI\toolchains`）
 - `app`：安装目录 `tools/`（源码态是仓库根的 `tools/`）
+- `idf`：`IDF_TOOLS_PATH` 下的 ESP-IDF 工具（Xtensa GCC、esptool；同一目录有多个版本时选最新）
 - `system`：用户系统 `PATH`
 
 安装包不再自带工具链；以上目录都是可选的，不存在就直接跳过。
@@ -573,6 +575,12 @@ omni toolchain --json
 安装目录 `tools/` → 系统 `PATH`。多个工具目录会一起前插 PATH；同一版本只让
 最高优先级的目录导出 CMSIS-Toolbox 需要的 `CLANG_TOOLCHAIN_x_y_z` /
 `GCC_TOOLCHAIN_x_y_z`。
+
+Xtensa 工具链单独从 ESP-IDF 环境解析：`OMNI_XTENSA_GCC`（可执行文件或 bin 目录）→
+`IDF_TOOLS_PATH/tools/xtensa-esp-elf/<version>/xtensa-esp-elf/bin`（按 `esp-<major>.<minor>.<patch>`
+选最新版本，例如 15.2.0 而不是旧的 14.2.0）→ `PATH`。`esptool`：`OMNI_ESPTOOL` →
+`IDF_TOOLS_PATH/python_env/*/Scripts/esptool.exe`（选最新 env）→ `PATH`。`xtensa-esp32s3-elf-size`
+与 `-objcopy` 从选中的 GCC 同目录派生。
 
 ### `boards` — 板定义（本地命令）
 
@@ -1149,6 +1157,9 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 | `OMNI_BOARD` | 本地构建命令的默认板级目标 |
 | `OMNI_CLI` | `omni_config.py` 启动器查找的 `omni` 可执行文件/目录 |
 | `OMNI_PROJECT_SKIP_VERSION_CHECK` | 设为 `1` 时启动器跳过版本检查 |
+| `OMNI_XTENSA_GCC` | Xtensa GCC 覆盖（可执行文件或 bin 目录；size/objcopy 从同目录派生） |
+| `OMNI_ESPTOOL` | esptool 可执行文件覆盖 |
+| `IDF_TOOLS_PATH` | ESP-IDF 工具目录（含 `tools/`、`python_env/`），用于自动发现 Xtensa GCC/esptool |
 
 `server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）→ 已安装 GUI 的内置后端（含注册表反查）。
 

@@ -48,7 +48,7 @@ def add_parser(sub):
         help="配置并构建工程（CMake + Ninja；本地执行）",
     )
     p.add_argument("-c", "--compiler", default=DEFAULT_COMPILER, choices=COMPILERS,
-                   help=f"编译器（默认 {DEFAULT_COMPILER}；ac6 / gcc / clang 提供工具链文件）")
+                   help=f"编译器（默认 {DEFAULT_COMPILER}；ac6 / gcc / clang / xtensa 提供工具链文件）")
     p.add_argument("--build-type", dest="build_type", default=DEFAULT_BUILD_TYPE,
                    choices=BUILD_TYPES, help=f"构建类型（默认 {DEFAULT_BUILD_TYPE}）")
     p.add_argument("--cmake", action="store_true", default=False,
@@ -151,9 +151,9 @@ def _build(args) -> int:
     if stack_requested and args.configure_only:
         raise ProjectError(
             "stack-report 需要实际构建，不能与 --configure-only 组合", code=2)
-    if stack_requested and args.compiler == "ac5":
+    if stack_requested and args.compiler in ("ac5", "xtensa"):
         raise ProjectError(
-            "stack-report 暂不支持 ac5（缺少工具链文件；请用 ac6 / gcc / clang）", code=2)
+            f"stack-report 暂不支持 {args.compiler}（请用 ac6 / gcc / clang）", code=2)
     if not stack_requested and any((args.stack_size, args.stack_roots,
                                     args.stack_tasks, args.stack_top != 20)):
         raise ProjectError(

@@ -4,8 +4,8 @@
 
 - 构建目录 ``<project>/build/<board>/<COMPILER>/<buildtype>``
 - 工具链文件 ``<omni_root>/cmake/toolchains/<compiler>.cmake``
-- 产物 ``omni.axf``（AC6）/ ``omni.elf``（GCC、CLANG）/ ``omni.hex`` / ``omni.bin`` /
-  ``omni.axf.map``（AC6）/ ``omni.elf.map``（GCC、CLANG）/ ``omni.size.txt``
+- 产物 ``omni.axf``（AC6）/ ``omni.elf``（GCC、CLANG、XTENSA）/ ``omni.hex`` / ``omni.bin`` /
+  ``omni.axf.map``（AC6）/ ``omni.elf.map``（GCC、CLANG、XTENSA）/ ``omni.size.txt``
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from ..context import ProjectError
 from .memory import collect_regions
 from .report import steps_from_log, summarize_failure
 
-COMPILERS = ("ac6", "gcc", "clang", "ac5")
+COMPILERS = ("ac6", "gcc", "clang", "ac5", "xtensa")
 DEFAULT_COMPILER = "ac6"
 BUILD_TYPES = ("Debug", "Release")
 DEFAULT_BUILD_TYPE = "Debug"
@@ -34,6 +34,7 @@ TOOLCHAIN_FILES = {
     "gcc": "gcc.cmake",
     "clang": "clang.cmake",
     "ac5": "armcc5.cmake",
+    "xtensa": "xtensa.cmake",
 }
 
 ARTIFACTS = (
@@ -51,10 +52,10 @@ def map_file(compiler: str) -> str:
     """链接 map 名跟镜像名走（与 cbuild 一致）。
 
     AC6/AC5 的镜像是 ``omni.axf``，map 是 ``omni.axf.map``；
-    GCC/CLANG 的镜像是 ``omni.elf``，map 是 ``omni.elf.map``。
+    GCC/CLANG/XTENSA 的镜像是 ``omni.elf``，map 是 ``omni.elf.map``。
     """
 
-    return "omni.elf.map" if compiler in ("gcc", "clang") else "omni.axf.map"
+    return "omni.elf.map" if compiler in ("gcc", "clang", "xtensa") else "omni.axf.map"
 
 
 SIZE_RE = re.compile(
@@ -185,7 +186,7 @@ def toolchain_file(omni_root: str, compiler: str) -> str:
     if not os.path.isfile(path):
         raise ProjectError(
             f"编译器 {compiler} 的工具链文件尚未提供: {path}\n"
-            f"  ac6 / gcc / clang 见 omni/cmake/README.md；ac5 尚未接入。",
+            f"  ac6 / gcc / clang / xtensa 见 omni/cmake/README.md；ac5 尚未接入。",
             code=1,
         )
     return path
@@ -220,7 +221,7 @@ def collect_artifacts(build_dir: str) -> dict:
 
 
 def parse_gnu_size(size_path: str) -> Optional[dict]:
-    """解析 ``arm-none-eabi-size`` 的输出（GCC 侧没有 armlink 的 Program Size）。"""
+    """解析 GNU size（arm-none-eabi-size / xtensa-esp32s3-elf-size）的输出。"""
 
     if not os.path.isfile(size_path):
         return None
@@ -507,6 +508,15 @@ def run_build(
         cc = omni_toolchain.resolve_tool("arm-none-eabi-gcc")
         if cc:
             compiler_args.append(f"-DCMAKE_C_COMPILER={cc}")
+    elif compiler == "xtensa":
+        cc = omni_toolchain.resolve_tool("xtensa-esp32s3-elf-gcc")
+        if not cc:
+            raise ProjectError(
+                "未找到 xtensa-esp32s3-elf-gcc：设置 OMNI_XTENSA_GCC 或 IDF_TOOLS_PATH"
+                "（本机 IDF 6.1.1 工具链）后重试。",
+                code=1,
+            )
+        compiler_args.append(f"-DCMAKE_C_COMPILER={cc}")
 
     cache_file = os.path.join(build_dir, "CMakeCache.txt")
     need_configure = (

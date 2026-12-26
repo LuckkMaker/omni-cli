@@ -352,7 +352,7 @@ def _regions_from_output(compiler: str, map_path: str, output_text: str,
     map_text = _read_text(map_path)
     if not map_text:
         return []
-    if compiler in ("gcc", "clang"):
+    if compiler in ("gcc", "clang", "xtensa"):
         return gnu_regions(map_text, output_text, elf_path=elf_path)
     return parse_arm_regions(map_text)
 

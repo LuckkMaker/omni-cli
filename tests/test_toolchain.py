@@ -42,6 +42,74 @@ def _fake_exe(path: Path) -> None:
         pass
 
 
+def test_xtensa_toolchain() -> None:
+    """Xtensa GCC / size / esptool 来自 IDF_TOOLS_PATH，选最新版本并可覆盖。"""
+
+    saved = dict(os.environ)
+    saved_prepared = toolchain._PREPARED
+    suffix = ".exe" if os.name == "nt" else ""
+
+    def fake_xtensa(root: Path, version: str) -> Path:
+        bin_dir = root / "tools" / "xtensa-esp-elf" / version / "xtensa-esp-elf" / "bin"
+        for name in ("gcc", "size", "objcopy"):
+            _fake_exe(bin_dir / f"xtensa-esp32s3-elf-{name}{suffix}")
+        return bin_dir
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="omni-idf-") as tmp:
+            root = Path(tmp)
+            old_bin = fake_xtensa(root, "esp-14.2.0_20251107")
+            new_bin = fake_xtensa(root, "esp-15.2.0_20251204")
+            scripts = "Scripts" if os.name == "nt" else "bin"
+            esptool_old = root / "python_env" / "idf5.5_py3.11_env" / scripts / f"esptool{suffix}"
+            esptool_new = root / "python_env" / "idf6.1_py3.11_env" / scripts / f"esptool{suffix}"
+            _fake_exe(esptool_old)
+            _fake_exe(esptool_new)
+            os.environ["IDF_TOOLS_PATH"] = tmp
+            os.environ.pop("OMNI_XTENSA_GCC", None)
+            os.environ.pop("OMNI_ESPTOOL", None)
+            toolchain._PREPARED = False
+
+            gcc = toolchain.resolve_tool("xtensa-esp32s3-elf-gcc")
+            check("xtensa.gcc.newest",
+                  os.path.normcase(gcc or "") == os.path.normcase(str(new_bin / f"xtensa-esp32s3-elf-gcc{suffix}")),
+                  str(gcc))
+            size = toolchain.resolve_tool("xtensa-esp32s3-elf-size")
+            check("xtensa.size.sibling",
+                  os.path.normcase(size or "") == os.path.normcase(str(new_bin / f"xtensa-esp32s3-elf-size{suffix}")),
+                  str(size))
+            esptool = toolchain.resolve_tool("esptool")
+            check("esptool.newest",
+                  os.path.normcase(esptool or "") == os.path.normcase(str(esptool_new)), str(esptool))
+            data = toolchain.describe()
+            check("xtensa.describe.name", "xtensa-esp32s3-elf-gcc" in data["tools"], str(data["tools"].keys()))
+            check("xtensa.describe.source", data["tools"]["xtensa-esp32s3-elf-gcc"]["source"] == "idf",
+                  str(data["tools"].get("xtensa-esp32s3-elf-gcc")))
+            check("esptool.describe.source", data["tools"]["esptool"]["source"] == "idf",
+                  str(data["tools"].get("esptool")))
+
+            # OMNI_XTENSA_GCC 指向旧工具链时，size/objcopy 也从同一 bin 目录取。
+            os.environ["OMNI_XTENSA_GCC"] = str(old_bin / f"xtensa-esp32s3-elf-gcc{suffix}")
+            check("xtensa.gcc.override",
+                  os.path.normcase(toolchain.resolve_tool("xtensa-esp32s3-elf-gcc") or "")
+                  == os.path.normcase(str(old_bin / f"xtensa-esp32s3-elf-gcc{suffix}")))
+            check("xtensa.size.override",
+                  os.path.normcase(toolchain.resolve_tool("xtensa-esp32s3-elf-size") or "")
+                  == os.path.normcase(str(old_bin / f"xtensa-esp32s3-elf-size{suffix}")))
+            # 也可以覆盖成 bin 目录。
+            os.environ["OMNI_XTENSA_GCC"] = str(new_bin)
+            check("xtensa.gcc.dir.override",
+                  os.path.normcase(toolchain.resolve_tool("xtensa-esp32s3-elf-gcc") or "")
+                  == os.path.normcase(str(new_bin / f"xtensa-esp32s3-elf-gcc{suffix}")))
+            os.environ["OMNI_ESPTOOL"] = str(esptool_old)
+            check("esptool.override",
+                  os.path.normcase(toolchain.resolve_tool("esptool") or "") == os.path.normcase(str(esptool_old)))
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+        toolchain._PREPARED = saved_prepared
+
+
 def main() -> int:
     saved = dict(os.environ)
     saved_prepared = toolchain._PREPARED
@@ -103,6 +171,8 @@ def main() -> int:
         os.environ.clear()
         os.environ.update(saved)
         toolchain._PREPARED = saved_prepared
+
+    test_xtensa_toolchain()
 
     if failures:
         print(f"{len(failures)} toolchain test(s) failed: {', '.join(failures)}")

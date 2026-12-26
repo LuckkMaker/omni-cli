@@ -38,11 +38,13 @@ from omni_cli.builder.report import (
 from omni_cli.builder.runner import (
     ARTIFACTS,
     BuildResult,
+    COMPILERS,
     _cli_configure_args,
     build_directory,
     cache_conflicts,
     collect_artifacts,
     map_file,
+    parse_gnu_size,
     parse_size,
     read_cache_context,
     run_build,
@@ -179,6 +181,8 @@ def test_parser() -> None:
           and args.stack_roots == ["main", "led_thread"]
           and args.stack_tasks == ["led_thread=256"] and args.stack_top == 5,
           str(args))
+    args = parser.parse_args(["build", "-b", "x", "-c", "xtensa"])
+    check("parser.xtensa", args.compiler == "xtensa" and "xtensa" in COMPILERS, str(args))
 
 
 def test_cache_context() -> None:
@@ -216,6 +220,8 @@ def test_toolchain() -> None:
     check("toolchain.ac6", ac6.endswith("armclang6.cmake") and os.path.isfile(ac6), ac6)
     gcc = toolchain_file(omni_root, "gcc")
     check("toolchain.gcc", gcc.endswith("gcc.cmake") and os.path.isfile(gcc), gcc)
+    xtensa = toolchain_file(omni_root, "xtensa")
+    check("toolchain.xtensa", xtensa.endswith("xtensa.cmake") and os.path.isfile(xtensa), xtensa)
     try:
         toolchain_file(omni_root, "ac5")
     except ProjectError as exc:
@@ -241,7 +247,15 @@ def test_parse_size_and_artifacts() -> None:
         check("artifacts.list", "omni.axf.map" in ARTIFACTS and "omni.elf" in ARTIFACTS)
         check("artifacts.map", "omni.elf.map" in ARTIFACTS)
         check("map.file", map_file("ac6") == "omni.axf.map" and map_file("gcc") == "omni.elf.map"
-              and map_file("clang") == "omni.elf.map", map_file("gcc"))
+              and map_file("clang") == "omni.elf.map" and map_file("xtensa") == "omni.elf.map",
+              map_file("gcc"))
+
+        size_path = os.path.join(tmp, "omni.size.txt")
+        with open(size_path, "w", encoding="utf-8") as handle:
+            handle.write("   text    data     bss     dec     hex filename\n"
+                         "  123456    2048   16384  141888   22a40 omni.elf\n")
+        gnu = parse_gnu_size(size_path)
+        check("size.gnu", gnu == {"text": 123456, "data": 2048, "bss": 16384, "dec": 141888}, str(gnu))
 
 
 GNU_MAP_TEXT = """\

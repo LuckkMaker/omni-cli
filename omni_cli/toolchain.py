@@ -5,13 +5,15 @@
 解析顺序（只对当前进程及其子进程生效，不改用户系统环境）：
 
 1. 显式覆盖：``OMNI_CMAKE`` / ``OMNI_NINJA`` / ``OMNI_CLANG`` /
-   ``OMNI_GCC`` / ``OMNI_CBUILD``。
+   ``OMNI_GCC`` / ``OMNI_XTENSA_GCC`` / ``OMNI_ESPTOOL`` / ``OMNI_CBUILD``。
 2. 可选工具目录（目录不存在则跳过）：``OMNI_TOOLS_DIR`` 指定的目录、
    ``OMNI_TOOLCHAIN_HOME``（默认 ``%LOCALAPPDATA%/OMNI/toolchains``）、
    安装目录下的 ``tools/``（源码态是仓库根下的 ``tools/``）。这些目录里的
    ``bin``（含带版本号的变体）会前插到 PATH，并为 CMSIS-Toolbox 派生
    ``CLANG_TOOLCHAIN_<ver>`` / ``GCC_TOOLCHAIN_<ver>`` / ``CMSIS_TOOLBOX_ROOT``。
 3. 系统 ``PATH``。
+4. ESP-IDF：``IDF_TOOLS_PATH`` 下的 ``tools/xtensa-esp-elf``（Xtensa GCC 等）
+   与 ``python_env``（esptool）。
 """
 
 from __future__ import annotations
@@ -32,8 +34,19 @@ OVERRIDES = {
     "ninja": "OMNI_NINJA",
     "clang": "OMNI_CLANG",
     "arm-none-eabi-gcc": "OMNI_GCC",
+    "xtensa-esp32s3-elf-gcc": "OMNI_XTENSA_GCC",
+    "esptool": "OMNI_ESPTOOL",
     "cbuild": "OMNI_CBUILD",
 }
+
+#: ESP-IDF 工具目录（指向包含 tools/ 与 python_env/ 的目录）。
+IDF_TOOLS_ENV = "IDF_TOOLS_PATH"
+
+_XTENSA_GCC = "xtensa-esp32s3-elf-gcc"
+_XTENSA_SIZE = "xtensa-esp32s3-elf-size"
+_XTENSA_OBJCOPY = "xtensa-esp32s3-elf-objcopy"
+_XTENSA_NAMES = (_XTENSA_GCC, _XTENSA_SIZE, _XTENSA_OBJCOPY)
+_ESP_TOOL_VERSION_RE = re.compile(r"esp-(\d+)\.(\d+)\.(\d+)")
 
 #: 工具目录的相对布局。``*`` 用来容纳带版本号的目录。
 _BIN_PATTERNS = (
@@ -212,10 +225,103 @@ def prepare_environment() -> list[tuple[str, str]]:
     return roots
 
 
+def _idf_tools_roots() -> list[str]:
+    """IDF_TOOLS_PATH 指向的目录（允许用 os.pathsep 分隔多个）。"""
+
+    raw = os.environ.get(IDF_TOOLS_ENV, "")
+    return [
+        os.path.abspath(path)
+        for path in raw.split(os.pathsep)
+        if path and os.path.isdir(path)
+    ]
+
+
+def _xtensa_version_key(path: str) -> tuple:
+    """按 esp-<major>.<minor>.<patch> 排序，避免旧版 14.x 覆盖 15.x。"""
+
+    match = _ESP_TOOL_VERSION_RE.search(path)
+    if match:
+        return tuple(int(part) for part in match.groups())
+    return (-1, -1, -1)
+
+
+def _xtensa_gcc_candidates() -> list[str]:
+    found = []
+    for root in _idf_tools_roots():
+        for pattern in (
+            os.path.join(root, "tools", "xtensa-esp-elf", "*", "xtensa-esp-elf",
+                         "bin", _exe(_XTENSA_GCC)),
+            os.path.join(root, "tools", "xtensa-esp32s3-elf", "*", "bin",
+                         _exe(_XTENSA_GCC)),
+        ):
+            found.extend(glob.glob(pattern))
+    paths = {os.path.abspath(path) for path in found if os.path.isfile(path)}
+    return sorted(paths, key=lambda path: (_xtensa_version_key(path), path.lower()),
+                  reverse=True)
+
+
+def _override_bin_dir(env_name: str) -> Optional[str]:
+    override = os.environ.get(env_name)
+    if not override:
+        return None
+    if os.path.isdir(override):
+        return os.path.abspath(override)
+    candidate = override if os.path.isfile(override) else shutil.which(override)
+    if not candidate:
+        return None
+    return os.path.dirname(os.path.abspath(candidate))
+
+
+def _resolve_xtensa(name: str) -> Optional[str]:
+    override_dir = _override_bin_dir("OMNI_XTENSA_GCC")
+    if override_dir:
+        candidate = os.path.join(override_dir, _exe(name))
+        if os.path.isfile(candidate):
+            return candidate
+    if name == _XTENSA_GCC:
+        candidates = _xtensa_gcc_candidates()
+        if candidates:
+            return candidates[0]
+    else:
+        gcc = resolve_tool(_XTENSA_GCC)
+        if gcc:
+            candidate = os.path.join(os.path.dirname(gcc), _exe(name))
+            if os.path.isfile(candidate):
+                return candidate
+    return shutil.which(name)
+
+
+def _esptool_candidates() -> list[str]:
+    found = []
+    for root in _idf_tools_roots():
+        for pattern in (
+            os.path.join(root, "python_env", "*", "Scripts", "esptool.exe"),
+            os.path.join(root, "python_env", "*", "bin", "esptool"),
+        ):
+            found.extend(glob.glob(pattern))
+    paths = {os.path.abspath(path) for path in found if os.path.isfile(path)}
+    return sorted(paths, key=lambda path: path.lower(), reverse=True)
+
+
 def resolve_tool(name: str) -> Optional[str]:
     """按“显式覆盖 → 工具目录 → 系统 PATH”的顺序解析一个工具。"""
 
     prepare_environment()
+
+    if name in _XTENSA_NAMES:
+        return _resolve_xtensa(name)
+    if name == "esptool":
+        override = os.environ.get(OVERRIDES["esptool"])
+        if override:
+            if os.path.isfile(override):
+                return os.path.abspath(override)
+            found = shutil.which(override)
+            if found:
+                return found
+        candidates = _esptool_candidates()
+        if candidates:
+            return candidates[0]
+        return shutil.which("esptool")
 
     env_name = OVERRIDES.get(name)
     if env_name:
@@ -234,6 +340,12 @@ def _source(path: Optional[str], roots: list[tuple[str, str]]) -> str:
     if not path:
         return "missing"
     absolute = os.path.abspath(path)
+    for root in _idf_tools_roots():
+        try:
+            if os.path.commonpath([absolute, root]) == root:
+                return "idf"
+        except ValueError:
+            continue
     for kind, root in roots:
         try:
             if os.path.commonpath([absolute, os.path.abspath(root)]) == os.path.abspath(root):
@@ -254,6 +366,8 @@ def describe() -> dict:
     ]
     names = (
         "cmake", "ninja", "clang", "arm-none-eabi-gcc", "armclang",
+        "xtensa-esp32s3-elf-gcc", "xtensa-esp32s3-elf-size",
+        "xtensa-esp32s3-elf-objcopy", "esptool",
         "cbuild", "llvm-objcopy", "llvm-size",
     )
     tools = {}
