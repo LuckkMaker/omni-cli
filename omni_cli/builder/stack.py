@@ -23,7 +23,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 from .footprint import read_elf
 from .memory import format_size
 

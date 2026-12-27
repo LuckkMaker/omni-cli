@@ -7,6 +7,7 @@
 - 用户文档 / 命令参考：`README.md`
 - 版本历史：`docs/changelog.md`
 - 后端协议：`docs/backend-protocol.md`
+- 增量重构方法：`.agents/skills/incremental-refactor-coaching/SKILL.md`
 
 ## CLI 呈现规范
 
@@ -53,12 +54,12 @@
 ## 改完要跑
 
 ```powershell
-python -m omni_cli -h           # 顶层分组与对齐
-python -m omni_cli flash -h     # 子命令帮助（argparse 原生排版）
-python tests/test_serial_cli.py # 帮助分组 / 渲染断言
+python -B -m omni_cli -h           # 顶层分组与对齐
+python -B -m omni_cli esp -h       # ESP 子命令帮助（argparse 原生排版）
+python -B tests/test_serial_cli.py # 帮助分组 / 渲染断言
 
 # 全部离线回归（无需硬件与后端）
-Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
+Get-ChildItem tests\test_*.py | ForEach-Object { python -B $_.FullName }
 ```
 
 - 帮助文案或分组有变动：同步 `tests/test_serial_cli.py` 的断言和 README 命令表。
@@ -95,20 +96,53 @@ Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
 
 ### 后端版本与 CLI 发版
 
-- 后端按服务独立发版（`link-vX.Y.Z` / `bus-vX.Y.Z`），与 CLI 版本解耦。后端内部修复、
-  性能优化等 **CLI 不消费**的改动不需要发 CLI 版本。
-- CLI 消费后端新增字段/路由时才发版：按 minor 升 CLI 版本，并在 `docs/changelog.md`
-  写明「配套后端 ≥ x.y.z」。
-- CLI 必须兼容旧后端：字段缺失时降级并在 stderr 提示，不能因为版本偏低直接报错。
-- `omni_cli/client.py` 的 `BACKEND_MIN_VERSION` 是本 CLI 验证过的后端基线；调整基线时
-  同步 `README.md`、`skills/omni-cli/SKILL.md` 与 changelog。
+- 后端按服务独立发版：`link-vX.Y.Z` / `bus-vX.Y.Z` / `esp-vX.Y.Z` / `motor-vX.Y.Z`，
+  与 CLI 版本解耦。后端内部修复、性能优化等 **CLI 不消费**的改动不需要发 CLI 版本。
+- CLI 消费后端新增字段/路由或协议上限变化时才发版：按 minor 升 CLI 版本，并在
+  `docs/changelog.md` 写明「配套后端 ≥ x.y.z / protocol」。
+- CLI 必须兼容仍在窗口内的旧后端：字段缺失时降级并在 stderr 提示，不能因为版本偏低直接报错。
+  `omni_cli/core/client.py` 的 `BACKEND_PROTOCOL` 是最高协议（当前 **2**；link 为 2，
+  bus/esp/motor 为 1）；`BACKEND_MIN_VERSION` 是验证过的后端基线（link 0.8.0 / bus 0.6.0 /
+  esp 0.1.0 / motor 0.1.0）。调整它们时同步 `README.md`、`skills/omni-cli/SKILL.md` 与 changelog。
+- 后端仓库是 `omni-backend`（四个独立 FastAPI 服务：`link` / `bus` / `esp` / `motor`）；
+  本仓只做 HTTP 瘦客户端和本地命令，**不复制后端业务逻辑，不把后端代码/RPC 塞回 CLI**。
 
 ## 项目速览
 
-- `omni_cli/` 是包；每个命令组一个模块（`omni_cli/commands/*.py`，导出 `add_parser(sub)`）。
-- 两层子命令 `omni <group> <sub>`；叶子命令用 `run_command(handler)` 包装，统一处理后端
-  连接、异常与退出码。
-- 源码直跑：在仓库根执行 `python -m omni_cli ...`（无需安装）；打包/发布用 `scripts/`
-  下的脚本，入口是 `build.ps1`。
-- 开发循环：`python -m omni_cli ...`（源码 CLI）+ `scripts/dev-bus.ps1`（源码后端），改完
-  即生效；打包只用于发版或验证 frozen 产物。安装版 `omni.exe` 只会复用安装目录里的后端。
+- 包结构：`omni_cli/core/`（HTTP 客户端、runtime、settings、options、autoinstall 等公共层）、
+  `omni_cli/domains/{link,bus,esp,motor}/`（按服务的命令域；`link`/`bus`/`esp` 已实现，
+  `motor` 暂占位）、`omni_cli/local/`（build/boards/modules/toolchain 等本地命令）。
+  `omni_cli/commands/__init__.py` 只是旧导入路径的兼容别名，不是新命令的落点。
+- 两层子命令 `omni <group> <sub>`；叶子命令用 `run_command(handler)` 包装，统一处理后端连接、
+  异常、`--json/--quiet/--managed/--timeout/--backend-port` 与退出码。域命令的 `service_for`
+  固定连本域服务（`serial`/`net`/`usb` → bus，`esp` → esp，其余 → link）；`--service` 只能重复
+  本域服务，`system`/`backend` 可跨服务。新增命令必须挂 `domain_service` 或在 `cli.py` 明确归类。
+- 开发/运行：
+
+  ```powershell
+  python -B -m omni_cli --version
+  python -B -m omni_cli esp list
+  python -B -m omni_cli -h
+  ```
+
+  源码直跑无需安装；打包/发布用 `scripts/` 下的脚本与 `build.ps1`（wheel、独立 exe + NSIS 安装包）。
+  后端源码不在本仓：开发 `esp`/`bus` 等命令时按需启动 `omni-backend` 对应服务，或用
+  `--managed`/`--backend-port`/`scripts/dev-bus.ps1`；不要在 CLI 里复制后端实现。
+- **后端与 CLI 的分布关系**：
+  - CLI 独立仓库独立安装（`pip` wheel / portable / `omni.exe` / NSIS 到
+    `%LOCALAPPDATA%\Programs\OMNI CLI`），不内置进后端，也不长期塞进 GUI 的应用 `resources`；
+  - GUI 仓库（`omni-link` / `omni-bus` / `omni-motor` / `omni-link-esp`）通过
+    `vendor/omni-backend`、`vendor/omni-cli` 子模块固定版本；`omni-link`/`omni-bus`/
+    `omni-link-esp` 的安装器可内嵌 CLI 独立安装包作为可选组件；
+  - CLI 按 `%LOCALAPPDATA%/omni-{link,bus,esp,motor}/backend.json` 登记表、服务环境变量
+    （`OMNI_STATE_DIR` / `OMNI_BUS_STATE_DIR` / `OMNI_ESP_STATE_DIR` / `OMNI_MOTOR_STATE_DIR`）、
+    端口覆盖（`OMNI_BACKEND_PORT` / `OMNI_BUS_BACKEND_PORT` / `OMNI_ESP_BACKEND_PORT` /
+    `OMNI_MOTOR_BACKEND_PORT`）和 `--backend-port` 发现/复用后端；已装 GUI 的后端由
+    `core/autoinstall.py` 探测 `resources/python/...` 复用。源码态开发可用 `scripts/dev-bus.ps1`
+    或 `python -B ../omni-backend/<service>/server.py --port 0`。
+- 关键迁移约定（M27）：`omni esp` 只走独立 esp 服务；`omni flash` 只做 ARM 探针，旧
+  `--port/--chip/--flash-offset` ESP 语法已按用户要求**无过渡删除**（argparse 退出码 2），
+  不要重新加兼容别名/回退；`probe list` 只显示 ARM 探针，ESP 通道只由 `omni esp list` 显示。
+- 已知离线测试基线：19 个 `tests/test_*.py` 中 `test_pack_support.py` 的「只写入选中的 aaa」
+  是后端 `pack_manager.import_pack` 既有行为（干净 CLI HEAD 也复现）；不要把新回归混进去。
+- 较大改动/协议或服务边界迁移按 `.agents/skills/incremental-refactor-coaching/SKILL.md` 拆步并写评审。

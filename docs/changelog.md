@@ -3,6 +3,40 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.69.0（2026-12-27）
+
+- 配套 **link 后端 1.0.0 / protocol 2**：link 已移除旧 `/api/esp/*`、ESP 探针合并与
+  esptool/pyserial 依赖（M27 step 08）；CLI 的 `omni esp` 走独立 esp 服务不受影响。
+- CLI `BACKEND_PROTOCOL` 提升到 **2**，同时兼容仍为 protocol 1 的 bus / esp / motor；
+  使用旧 CLI（protocol 上限 1）配新 link 时会出现协议过新提示，ARM 命令仍可用。
+- link 版本基线仍为 `0.8.0`（ARM 命令兼容旧 link）；无旧 ESP CLI 语法（0.68.0 已无过渡删除）。
+
+## 0.68.0（2026-12-27）
+
+- 新增独立 **`omni esp`** 命令域（`domains/esp`，服务 `esp`）：
+  `esp list`、`esp info [UID]`、`esp flash program|verify|erase|read`、`esp reset`；
+  通道用 `--uid` 或 `--port` 选择，固件偏移用 `--offset`（别名 `--flash-offset`），
+  `flash read` 必须用 `--out` 落盘且 `--json` 不再回传 base64 大块。
+- `omni flash` 现在只用于 ARM 探针：移除全部 ESP 逻辑以及 `--port`/`--chip`/
+  `--flash-offset`/`--flash-mode`/`--flash-freq`/`--flash-size` 参数；**不保留**
+  旧 `omni flash --port COMx` 兼容别名/回退（按用户要求无过渡）。
+- 配套 esp 后端 ≥ **0.1.0**（`/api/esp/*`，服务 `service=esp`）；`BACKEND_MIN_VERSION`
+  的 esp 基线保持 0.1.0；ESP 烧录与 bus 串口继续共用 COM 租约。
+- 顶层帮助 `Debug & Flash` 分组新增 `esp`；其余命令/JSON/退出码不变。
+
+## 0.67.0（2026-12-27）
+
+- CLI 内部重排为 `omni_cli/core/`（HTTP、服务表、设置、运行时、格式化等公共能力）+
+  `domains/{link,bus,esp,motor}/`（按后端服务归属的命令域）+ `local/`（工程构建等本地命令）。
+  旧的 `omni_cli.client/settings/runtime/...` 与 `omni_cli.commands.*` 导入仍指向同一模块对象。
+- 服务表登记四服务：`link` / `bus` / `esp` / `motor`（各自状态目录、环境变量、后端子目录、
+  exe 名与版本标签）；`omni backend start|stop|status|list` 支持四服务，autoinstall 探测
+  OMNI Motor 与 OMNI Link for ESP32 的安装布局（含服务子目录）。
+- 域命令固定路由到自己的服务；`--service` 只能重复本域服务，不匹配时在联网前以退出码 2
+  报用法错误；`system` 保留跨服务 `--service` 选择。`esp` 与 `motor` 命令域先建占位入口，
+  `omni esp` / `omni motor` 分别由后续步骤落地；现有 link/bus 命令、参数、`--json` 字段与
+  退出码保持兼容。
+
 ## 0.66.0（2026-12-27）
 
 - 新增 ESP32-S3 USB Serial/JTAG Flash 通道：`omni flash program/erase/verify/read/reset` 支持 `--port COMx`、`--chip esp32s3`、`--flash-offset`、`--flash-mode/--flash-freq/--flash-size`（无需探针 UID）。

@@ -1,60 +1,78 @@
-"""命令注册包：放置各命令模块，由 cli.py 统一采集注册。
+"""兼容旧导入路径的薄别名包。
 
-新增命令只需在本文件导入并加入 `_MODULES`，`cli.py` 不再维护第二份列表。
+真实命令模块已迁移到 ``omni_cli.domains.link`` / ``omni_cli.domains.bus`` /
+``omni_cli.local``，共享模块在 ``omni_cli.core``。这里只把旧模块名映射到同一
+模块对象，不复制实现；新代码不要从这里 import。
 """
 
-from . import backend
-from . import boards
-from . import build
-from . import commander
-from . import debug
-from . import device
-from . import file
-from . import flash
-from . import monitor
-from . import modules
-from . import net
-from . import pack
-from . import probe
-from . import rtt
-from . import rtos
-from . import serial
-from . import system
-from . import target
-from . import tool
-from . import toolchain
-from . import usb
+import sys as _sys
 
-_MODULES = (
-    backend,
-    boards,
-    build,
+from ..core import backend, stream as _stream
+from ..domains.bus import net, serial, usb
+from ..domains.esp import commands as esp
+from ..domains.link import (
     commander,
     debug,
     device,
     file,
     flash,
     monitor,
-    modules,
-    net,
     pack,
     probe,
     rtt,
     rtos,
-    serial,
     system,
     target,
     tool,
-    toolchain,
-    usb,
 )
+from ..local import boards, build, modules, toolchain
+
+_ALIASES = {
+    "backend": backend,
+    "boards": boards,
+    "build": build,
+    "commander": commander,
+    "debug": debug,
+    "device": device,
+    "esp": esp,
+    "file": file,
+    "flash": flash,
+    "monitor": monitor,
+    "modules": modules,
+    "net": net,
+    "pack": pack,
+    "probe": probe,
+    "rtt": rtt,
+    "rtos": rtos,
+    "serial": serial,
+    "system": system,
+    "target": target,
+    "tool": tool,
+    "toolchain": toolchain,
+    "usb": usb,
+    "_stream": _stream,
+}
+for _alias_name, _alias_module in _ALIASES.items():
+    globals()[_alias_name] = _alias_module
+    _sys.modules[f"{__name__}.{_alias_name}"] = _alias_module
+
+# 历史顺序快照，仅供外部检查；CLI 新注册路径不再依赖它。
+_MODULES = tuple(_ALIASES[name] for name in (
+    "backend", "boards", "build", "commander", "debug", "device", "file", "esp",
+    "flash", "monitor", "modules", "net", "pack", "probe", "rtt", "rtos",
+    "serial", "system", "target", "tool", "toolchain", "usb",
+))
 
 
 def add_all_parsers(sub) -> None:
-    """把全部命令模块的 parser 挂到顶层子命令解析器上。"""
+    """Legacy entry: register current backend/link/bus/local parsers."""
+    from ..domains import bus, link
+    from ..local import add_parsers as add_local_parsers
 
-    for module in _MODULES:
-        module.add_parser(sub)
+    backend.add_parser(sub)
+    link.add_parsers(sub)
+    bus.add_parsers(sub)
+    add_local_parsers(sub)
 
 
-__all__ = ["add_all_parsers"]
+__all__ = tuple(_ALIASES)

@@ -14,7 +14,7 @@ from typing import Iterator, Optional
 
 import yaml
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 
 #: HAL 模块在仓库里的根（相对仓库根）。
 HAL_ROOTS = {

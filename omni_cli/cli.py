@@ -10,9 +10,13 @@ import shutil
 import sys
 import unicodedata
 
-from . import __version__, client, commands, toolchain
-from .commands import commander
-from .formatting import configure_stdio, ctx_error, enable_vt
+from . import __version__
+from .core import backend as backend_cmd
+from .core import client, toolchain
+from .core.formatting import configure_stdio, ctx_error, enable_vt
+from .domains import bus, esp, link, motor
+from .domains.link import commander
+from .local import add_parsers as add_local_parsers
 
 PROG = "omni"
 
@@ -31,7 +35,7 @@ COMMAND_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
     ("Backend", ("backend",)),
     ("Debug & Flash",
      ("probe", "target", "flash", "debug", "commander", "monitor",
-      "rtt", "rtos", "device", "pack", "file", "system", "tool")),
+      "rtt", "rtos", "device", "pack", "file", "system", "tool", "esp")),
     ("Project Build", ("boards", "build", "modules", "toolchain")),
     ("Serial / Network / USB", ("serial", "net", "usb")),
 ]
@@ -244,7 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
     # 子解析器保持 argparse 原生行为：分组只对顶层 ``omni -h`` 生效。
     sub = parser.add_subparsers(dest="command", metavar="<command>",
                                 parser_class=argparse.ArgumentParser)
-    commands.add_all_parsers(sub)
+    backend_cmd.add_parser(sub)
+    link.add_parsers(sub)
+    bus.add_parsers(sub)
+    esp.add_parsers(sub)
+    motor.add_parsers(sub)
+    add_local_parsers(sub)
     _use_subcommand_formatter(parser)
     return parser
 

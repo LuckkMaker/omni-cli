@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.66.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例），以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.69.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例）、ESP32-S3 USB Serial/JTAG 烧录，以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,11 +23,11 @@ description: "用 omni CLI（omni-cli 0.66.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.66.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.69.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
-| 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，两个服务：`link`（探针/烧录/RTT/调试）与 `bus`（串口/网络/USB）；源码态 `link/server.py`、`bus/server.py` |
-| 后端版本基线 | link `0.7.0` / bus `0.6.0`；低于基线只提示、不阻断（命令按缺失字段降级） |
-| 后端接入 | 常驻 `omni backend start [link\|bus]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
+| 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，服务表四个身份：`link`（ARM 探针/烧录/RTT/调试，protocol 2 / v1.0.0）、`bus`（串口/网络/USB）、`esp`（ESP USB Serial/JTAG 烧录）、`motor`（命令域暂占位） |
+| 后端版本基线 | link `0.8.0` / bus `0.6.0`（另登记 esp/motor `0.1.0`）；低于基线只提示、不阻断（命令按缺失字段降级） |
+| 后端接入 | 常驻 `omni backend start [link\|bus\|esp\|motor]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
 | Python | 3.11（技能脚本只用标准库，`python` 在 PATH 即可） |
 | 探针 | SEGGER J-Link Compact PLUS（UID `852001270`）；Geehy CMSIS-DAP（DAPLink，`VID_314B&PID_0101`） |
 | 目标 | STM32F407IG → `--target stm32f407xg` / `--jlink-device STM32F407IG`；G32F463RC → `--target g32f463xc` / `--jlink-device G32F463xC`；APM32F407 → `--target apm32f407xg` |
@@ -62,8 +62,8 @@ python -m omni_cli usb capture transfers --follow
 ```
 
 装好 CLI 后，开始菜单的「OMNI CLI Shell」就是终端入口（等价 ESP-IDF Command Prompt）：
-打开即是一个已配置好 PATH 的终端，`omni` 直接可用，横幅显示 CLI 路径与 link / bus
-后端状态。它会优先在 Windows Terminal 里打开——conhost 的滚动历史会被新输出
+打开即是一个已配置好 PATH 的终端，`omni` 直接可用，横幅显示 CLI 路径与后端状态。
+它会优先在 Windows Terminal 里打开——conhost 的滚动历史会被新输出
 顶走，WT 不会，`--follow` 时往上翻才看得住；想留在当前控制台加 `-NoTerminal`。
 源码调试时也可以直接 `powershell -NoExit -File scripts\omni-shell.ps1`
 （此时 `omni` 指向 `python -m omni_cli`）。
@@ -108,16 +108,20 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 
 
 
-ESP32-S3 USB Serial/JTAG（后端 ≥ 0.8.0）：
+ESP32-S3 USB Serial/JTAG（独立 `esp` 服务，后端 ≥ 0.1.0）：
 
 ```powershell
-omni flash program --port COM23 --chip esp32s3 --flash-offset 0x0 omni.bin
-omni flash verify --port COM23 --chip esp32s3 --flash-offset 0x0 omni.bin
-omni flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
-omni flash reset --port COM23 --chip esp32s3
+omni esp list
+omni esp info --port COM23
+omni esp flash program --port COM23 --offset 0x0 omni.bin
+omni esp flash verify --port COM23 --offset 0x0 omni.bin
+omni esp flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
+omni esp reset --port COM23
 ```
 
-ESP 路径不需要 `--uid`；`--port`/`--chip` 自动选择 ESP 通道。串口打开（`omni serial open --port COM23`）与 esptool 烧录互斥，串口占用时烧录会报 409 并提示关闭占用。
+ESP 通道用 `--port` 或 `--uid` 选择（唯一通道可省略）；`omni flash` 只用于 ARM 探针，
+不再接受 `--port`/`--chip`/`--flash-offset`（无旧语法兼容）。串口打开（`omni serial open --port COM23`）
+与 esptool 烧录互斥，串口占用时烧录会报 409 并提示关闭占用。
 
 ## 命令地图
 
@@ -125,11 +129,12 @@ ESP 路径不需要 `--uid`；`--port`/`--chip` 自动选择 ESP 通道。串口
 
 | 区域 | 常用命令 |
 |------|---------|
-| 后端 | `backend start\|stop\|status [link\|bus]`、`backend list`、`system info` |
+| 后端 | `backend start\|stop\|status [link\|bus\|esp\|motor]`、`backend list`、`system info` |
 | 探针 | `probe list\|status\|connect\|disconnect\|target\|jlink-devices` |
 | 芯片 | `target list --search stm32f4`、`target info <part>` |
 | Pack/设备库 | `pack list\|preview\|import\|remove`、`device list\|info\|summary\|custom\|flm-info` |
 | Flash | `flash program\|verify\|compare\|erase\|blank-check\|read\|fill\|reset\|cancel` |
+| ESP | `esp list\|info`、`esp flash program\|verify\|erase\|read`、`esp reset`（独立 esp 服务） |
 | RTT | `rtt start\|stop\|status\|channels\|read\|send\|device run\|halt\|status\|reset` |
 | Commander | `commander exec <cmd...>`、`commander shell --command "a; b"`、`commander reset\|cancel` |
 | 调试 | `debug status\|halt\|run\|step\|reset\|run-to-cursor`、`elf load\|info`、`src files\|line\|content\|search\|symbol`、`bp add\|list\|del\|enable\|disable\|clear`、`regs`、`mem read\|resolve\|usage`、`stack\|locals`、`disasm`、`functions`、`callgraph`、`hover`、`watch eval\|set`、`periph list\|regs\|nvic\|scb\|systick`、`session list\|save\|load\|del` |
@@ -213,9 +218,11 @@ GCC `-fcallgraph-info=su -fstack-usage`，clang `-fstack-usage`），可能触�
 函数指针、递归、汇编等缺口。旧 `omni.htm`/`.ci` 会被拒绝，提示 `--clean` 重建。
 分析开关写入构建目录缓存，换编译器/构建类型时各自独立。
 
-**服务路由**：命令组自动决定连哪个后端——`serial` / `net` 走 `bus`，其余走 `link`；
-任何叶子命令都能用 `--service link|bus` 覆盖。两个服务是**独立进程、独立登记表**
-（`%LOCALAPPDATA%\omni-link\backend.json` 与 `\omni-bus\backend.json`），互不影响。
+**服务路由**：域命令固定连自己的服务——`serial` / `net` / `usb` 走 `bus`，`esp` 走
+`esp`，其余走 `link`；`--service` 只能重复本域服务，不匹配会在联网前报用法错误（退出码 2）。
+`system` 是跨服务查询，可用 `--service link|bus|esp|motor`。四个服务是**独立进程、
+独立登记表**（`%LOCALAPPDATA%\omni-{link,bus,esp,motor}\backend.json`），互不影响；
+`motor` 命令域暂为占位，待 OMNI Motor 应用完成后再接入。
 
 完整参数见 `D:\workspace\embedded\omni-cli\README.md`，或 `omni <cmd> -h`。
 

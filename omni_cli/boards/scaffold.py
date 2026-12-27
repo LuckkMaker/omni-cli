@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 from .model import (
     BoardSpec,
     ROLE_SCATTER,

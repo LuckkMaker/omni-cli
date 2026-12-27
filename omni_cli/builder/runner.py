@@ -19,8 +19,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from .. import __version__, toolchain as omni_toolchain
-from ..context import ProjectError
+from .. import __version__
+from ..core import toolchain as omni_toolchain
+from ..core.context import ProjectError
 from .memory import collect_regions
 from .report import steps_from_log, summarize_failure
 

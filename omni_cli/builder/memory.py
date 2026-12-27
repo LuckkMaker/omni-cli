@@ -24,7 +24,7 @@ import struct
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from ..formatting import GREEN, RED, YELLOW, Palette
+from ..core.formatting import GREEN, RED, YELLOW, Palette
 
 #: 进度条宽度（字符数）；宽度固定，区域多少都不换行。
 BAR_WIDTH = 20

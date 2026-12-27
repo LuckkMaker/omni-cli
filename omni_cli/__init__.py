@@ -1,13 +1,46 @@
 """OMNI CLI（`omni`）
 
 本包是独立项目（以 git submodule 形式挂在 OMNI Link 仓库的 `vendor/omni-cli/`），
-两类命令：
+内部按服务域组织：``core/`` 放公共能力，``domains/link``、``domains/bus``、
+``domains/esp``、``domains/motor`` 放各后端域命令，``local/`` 放本地工程命令。
 
-- 调试/烧录类：`backend` / `probe` / `target` / `flash` / `commander` / `debug` /
-  `monitor` / `device` / `pack` / `rtt` / `rtos` / `system` / `file` / `tool`。
-  通过 HTTP 复用 OMNI Link 后端的 REST 接口，命令状态保存在后端进程里。
-- 工程构建类：`omni build` / `omni toolchain` / `omni boards` / `omni modules`，
-  本地执行；配置由 `omni build` 的 CMake configure / `-t menuconfig` 完成。
+旧的顶层模块导入路径（``omni_cli.client`` / ``omni_cli.settings`` 等）保留为
+同一模块对象的兼容别名，便于已安装脚本和测试过渡；新代码直接 import core/domains。
 """
 
-__version__ = "0.66.0"
+__version__ = "0.69.0"
+
+from .core import (  # noqa: E402
+    autoinstall,
+    client,
+    context,
+    cursors,
+    formatting,
+    options,
+    runtime,
+    settings,
+    toolchain,
+    util,
+)
+
+# Keep legacy module imports pointing at the audited core implementation (same
+# module identity so monkeypatch-based tests remain effective).
+import sys as _sys  # noqa: E402
+
+_CORE_ALIASES = {
+    "autoinstall": autoinstall,
+    "client": client,
+    "context": context,
+    "cursors": cursors,
+    "formatting": formatting,
+    "options": options,
+    "runtime": runtime,
+    "settings": settings,
+    "toolchain": toolchain,
+    "util": util,
+}
+for _alias_name, _alias_module in _CORE_ALIASES.items():
+    _sys.modules[f"{__name__}.{_alias_name}"] = _alias_module
+    globals()[_alias_name] = _alias_module
+
+del _alias_name, _alias_module

@@ -19,7 +19,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 
 REPORT_TARGETS = ("rom-report", "ram-report", "rom_report", "ram_report")
 

@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from ..formatting import BOLD, CYAN, DIM, GRAY, GREEN, RED, YELLOW, Palette
+from ..core.formatting import BOLD, CYAN, DIM, GRAY, GREEN, RED, YELLOW, Palette
 from . import memory as memory_view
 
 STEP_RE = re.compile(r"^\s*\[(\d+)/(\d+)\]\s*(.*)$")
