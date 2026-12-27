@@ -18,6 +18,7 @@ if PY_DIR not in sys.path:
 
 from omni_cli.cli import build_parser  # noqa: E402
 from omni_cli.commands import flash  # noqa: E402
+from omni_cli.util import resolve_uid  # noqa: E402
 
 
 CHANNEL = {
@@ -40,6 +41,8 @@ class StubClient:
         self.calls.append(("GET", path, None))
         if path == "/api/esp/channels":
             return {"channels": self._channels}
+        if path == "/api/probes":
+            return {"probes": [dict(CHANNEL, is_esp=True)]}
         return {"probes": []}
 
     def post(self, path, payload=None):
@@ -152,6 +155,11 @@ class EspFlashCliTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("ESP 通道不支持", buf.getvalue())
         self.assertEqual(client.calls, [])
+
+    def test_arm_auto_uid_ignores_esp_channel(self):
+        client = StubClient()
+        args = SimpleNamespace(uid=None)
+        self.assertIsNone(resolve_uid(client, args))
 
 
 if __name__ == "__main__":

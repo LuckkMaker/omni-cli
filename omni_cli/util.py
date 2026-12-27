@@ -123,6 +123,9 @@ def resolve_uid(c, args) -> str | None:
     if getattr(args, "uid", None):
         return args.uid
     probes = c.get("/api/probes").get("probes", [])
+    # ESP USB Serial/JTAG channels share the discovery list but are not pyOCD
+    # probes; ARM commands must not auto-select them as a target.
+    probes = [p for p in probes if not p.get("is_esp")]
     if not probes:
         return None
 
