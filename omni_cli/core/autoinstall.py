@@ -25,7 +25,11 @@ GUI，安装包里的后端就能直接复用。安装包布局（electron-build
 import os
 from typing import Optional
 
-from . import settings
+
+def _settings():
+    """Lazily import settings to avoid a circular import during frozen startup."""
+    from . import settings
+    return settings
 
 #: Windows 卸载登记表（per-user 与 per-machine 都在这一个键下）
 _UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -36,27 +40,27 @@ _registry_homes_cache: dict[str, tuple[str, ...]] = {}
 
 def home_env_var(service_name: str) -> str:
     """显式指定安装根目录的环境变量名。"""
-    return "OMNI_LINK_HOME" if service_name == settings.SERVICE_LINK else f"OMNI_{service_name.upper()}_HOME"
+    return "OMNI_LINK_HOME" if service_name == _settings().SERVICE_LINK else f"OMNI_{service_name.upper()}_HOME"
 
 
 _INSTALL_DIR_NAMES: dict[str, list[str]] = {
-    settings.SERVICE_LINK: [
+    "link": [
         "omni-link", "OMNI Link", "OMNI-Link", "omni-link-esp", "OMNI Link for ESP32",
     ],
-    settings.SERVICE_BUS: [
+    "bus": [
         "omni-bus", "OMNI Bus", "OMNI-Bus", "omni-link-esp", "OMNI Link for ESP32",
     ],
-    settings.SERVICE_ESP: [
+    "esp": [
         "omni-link-esp", "OMNI Link for ESP32", "omni-esp", "OMNI ESP",
     ],
-    settings.SERVICE_MOTOR: ["omni-motor", "OMNI Motor", "OMNI-Motor"],
+    "motor": ["omni-motor", "OMNI Motor", "OMNI-Motor"],
 }
 
 _DISPLAY_NAME_PREFIXES: dict[str, tuple[str, ...]] = {
-    settings.SERVICE_LINK: ("omni link", "omni-link"),
-    settings.SERVICE_BUS: ("omni bus", "omni-bus", "omni link for esp32", "omni-link-esp"),
-    settings.SERVICE_ESP: ("omni link for esp32", "omni-link-esp", "omni esp", "omni-esp"),
-    settings.SERVICE_MOTOR: ("omni motor", "omni-motor"),
+    "link": ("omni link", "omni-link"),
+    "bus": ("omni bus", "omni-bus", "omni link for esp32", "omni-link-esp"),
+    "esp": ("omni link for esp32", "omni-link-esp", "omni esp", "omni-esp"),
+    "motor": ("omni motor", "omni-motor"),
 }
 
 
@@ -67,7 +71,7 @@ def _display_name_prefixes(service_name: str) -> tuple[str, ...]:
 
 def _backend_dirs_in_home(home: str, service_name: str) -> list[str]:
     """一个安装根目录下该服务的后端候选目录（含服务子目录布局）。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     dirs: list[str] = []
     for rel in (os.path.join("resources", "python"), "python"):
         base = os.path.join(home, rel)
@@ -78,7 +82,7 @@ def _backend_dirs_in_home(home: str, service_name: str) -> list[str]:
 
 def _home_has_backend(home: str, service_name: str) -> bool:
     """安装根目录下是否真的有该服务的后端（server.py 或打包 exe）。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     exe_name = svc.exe_name + (".exe" if os.name == "nt" else "")
     for base in _backend_dirs_in_home(home, service_name):
         if os.path.isfile(os.path.join(base, "server.py")):
@@ -193,7 +197,7 @@ def _uninstall_entries() -> list[dict]:
 
 def homes_from_registry(service_name: Optional[str] = None) -> list[str]:
     """从卸载登记表反查 GUI 安装根目录（任意盘符；非 Windows 返回空）。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     cached = _registry_homes_cache.get(svc.name)
     if cached is None:
         found: list[str] = []
@@ -213,7 +217,7 @@ def _install_dir_names(service_name: str) -> list[str]:
 
 def candidate_homes(service_name: Optional[str] = None) -> list[str]:
     """候选 GUI 安装根目录（去重保留顺序）。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     homes: list[str] = []
 
     explicit = os.environ.get(home_env_var(svc.name))
@@ -269,7 +273,7 @@ def backend_dirs(service_name: Optional[str] = None) -> list[str]:
 
 def find_installed_backend(service_name: Optional[str] = None) -> Optional[str]:
     """返回已安装 GUI 的后端目录（含 server.py 或对应 exe），找不到返回 None。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     for path in backend_dirs(svc.name):
         if not os.path.isdir(path):
             continue
@@ -283,7 +287,7 @@ def find_installed_backend(service_name: Optional[str] = None) -> Optional[str]:
 
 def find_installed_exe(service_name: Optional[str] = None) -> Optional[str]:
     """返回已安装 GUI 的后端可执行文件路径，找不到返回 None。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     for path in backend_dirs(svc.name):
         exe = os.path.join(path, svc.exe_name + (".exe" if os.name == "nt" else ""))
         if os.path.isfile(exe):
@@ -293,7 +297,7 @@ def find_installed_exe(service_name: Optional[str] = None) -> Optional[str]:
 
 def describe_search(service_name: Optional[str] = None) -> str:
     """给用户看的"我找过哪些地方"（用于报错提示）。"""
-    svc = settings.service(service_name)
+    svc = _settings().service(service_name)
     lines = [f"  已检查的后端目录（{svc.name}）:"]
     for path in backend_dirs(svc.name):
         lines.append(f"    - {path}")
