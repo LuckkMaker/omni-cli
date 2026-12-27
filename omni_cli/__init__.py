@@ -10,4 +10,4 @@
   本地执行；配置由 `omni build` 的 CMake configure / `-t menuconfig` 完成。
 """
 
-__version__ = "0.65.0"
+__version__ = "0.66.0"

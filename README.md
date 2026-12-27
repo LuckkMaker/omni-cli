@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.65.0**（`omni build -c xtensa` 构建档；`omni toolchain` 支持 Xtensa GCC/size/objcopy 与 esptool 发现）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.66.0**（`omni build -c xtensa` 构建档；`omni toolchain` 支持 Xtensa GCC/size/objcopy 与 esptool 发现；ESP USB Serial/JTAG 经 `omni flash --port COMx --chip esp32s3` 烧录/校验/回读）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -187,6 +187,17 @@ omni flash program .\app.hex
 # 5) 用完停掉后端
 omni backend stop
 ```
+
+ESP32-S3 使用 USB Serial/JTAG 时不需要探针 UID，直接指定串口、芯片和 Flash 偏移（需要 link 后端 ≥ 0.8.0）：
+
+```powershell
+omni flash program --port COM23 --chip esp32s3 --flash-offset 0x0 .\omni.bin
+omni flash verify --port COM23 --chip esp32s3 --flash-offset 0x0 .\omni.bin
+omni flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
+omni flash reset --port COM23 --chip esp32s3
+```
+
+后端通过 `OMNI_ESPTOOL`（或 PATH/IDF 工具环境）查找 esptool；ESP 烧录与已打开的串口互斥。
 
 ## 后端连接的三种模式
 

@@ -251,7 +251,7 @@ def test_backend_version_baseline() -> None:
     check("bus 0.5.9 低于基线", client.backend_outdated("bus", "0.5.9"))
     check("bus 0.6.0 达标", not client.backend_outdated("bus", "0.6.0"))
     check("link 0.6.0 低于基线", client.backend_outdated("link", "0.6.0"))
-    check("link 0.7.0 达标", not client.backend_outdated("link", "0.7.0"))
+    check("link 0.8.0 达标", not client.backend_outdated("link", "0.8.0"))
     check("缺版本不判定", not client.backend_outdated("link", None))
     check("无法解析不判定", not client.backend_outdated("link", "dev"))
 

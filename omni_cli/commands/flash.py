@@ -37,9 +37,17 @@ def add_parser(sub):
     p = sub.add_parser("flash", help="Flash 烧录/擦除/校验/回读/填充/复位")
     ps = p.add_subparsers(dest="flash_sub", metavar="<sub>")
     _uid_arg = lambda s: s.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
+    def _esp_args(s):
+        s.add_argument("--port", help="ESP USB Serial/JTAG 串口（如 COM23；指定后走 ESP 通道）")
+        s.add_argument("--chip", help="ESP 芯片型号（默认 esp32s3）")
+        s.add_argument("--flash-offset", help="ESP Flash 偏移（4K 对齐，默认 0x0）")
+        s.add_argument("--flash-mode", help="ESP Flash 模式（默认 dio）")
+        s.add_argument("--flash-freq", help="ESP Flash 频率（默认 40m）")
+        s.add_argument("--flash-size", help="ESP Flash 容量（默认 16MB）")
 
     s = ps.add_parser("program", parents=[common_parser()], help="烧录固件")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("file", help="固件文件路径（hex/bin/elf）")
     s.add_argument("--no-verify", action="store_true", help="烧录后不校验")
     s.add_argument("--no-reset", action="store_true", help="烧录后不复位运行")
@@ -52,7 +60,8 @@ def add_parser(sub):
     s = ps.add_parser("erase", parents=[common_parser()],
                       help="擦除 Flash（操作前自动停止 RTT）")
     _uid_arg(s)
-    s.add_argument("--type", default="chip", choices=["chip", "sector", "sector_range"],
+    _esp_args(s)
+    s.add_argument("--type", default="chip", choices=["chip", "sector", "sector_range", "range"],
                    help="擦除范围")
     s.add_argument("--addr", help="起始地址（sector/sector_range）")
     s.add_argument("--size", help="大小（sector_range）")
@@ -60,6 +69,7 @@ def add_parser(sub):
 
     s = ps.add_parser("verify", parents=[common_parser()], help="校验 Flash 与固件文件")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("file", help="固件文件路径")
     s.add_argument("--base-address", help="基地址")
     s.set_defaults(func=run_command(_verify), timeout=120)
@@ -67,6 +77,7 @@ def add_parser(sub):
     s = ps.add_parser("compare", parents=[common_parser()],
                       help="对比目标内存/Flash 与文件内容")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("file", help="固件文件路径（hex/bin/elf）")
     s.add_argument("--base-address", help="基地址（bin 文件）")
     s.add_argument("--max-diffs", type=int, default=20,
@@ -77,12 +88,14 @@ def add_parser(sub):
     s = ps.add_parser("blank-check", parents=[common_parser()],
                       help="检查 Flash 是否空白")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("--addr", help="起始地址（默认 Flash 起始）")
     s.add_argument("--size", help="大小（默认整个 Flash）")
     s.set_defaults(func=run_command(_blank), timeout=120)
 
     s = ps.add_parser("read", parents=[common_parser()], help="读取 Flash 内容")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("--type", default="chip", choices=["chip", "range"], help="读取范围")
     s.add_argument("--addr", help="起始地址（range）")
     s.add_argument("--size", help="大小（range）")
@@ -91,6 +104,7 @@ def add_parser(sub):
 
     s = ps.add_parser("fill", parents=[common_parser()], help="填充内存区域（Flash/RAM）")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("--addr", required=True, help="起始地址")
     s.add_argument("--size", required=True, help="大小")
     s.add_argument("--value", type=parse_int, default=0xFF,
@@ -99,30 +113,95 @@ def add_parser(sub):
 
     s = ps.add_parser("cancel", parents=[common_parser()], help="取消正在进行的 Flash 操作")
     _uid_arg(s)
+    _esp_args(s)
     s.set_defaults(func=run_command(_cancel))
 
     s = ps.add_parser("reset", parents=[common_parser()],
                       help="复位目标（默认硬件复位后运行；--no-run 暂停）")
     _uid_arg(s)
+    _esp_args(s)
     s.add_argument("--type", default="hw", choices=["hw", "sw"], help="复位类型")
     s.add_argument("--no-run", action="store_true", help="复位后停留在暂停态，不继续运行")
     s.set_defaults(func=run_command(_reset))
 
 
 def _require(c, args):
+    if getattr(args, "port", None) or getattr(args, "chip", None):
+        print("错误: ESP 通道不支持该操作（仅支持 program/erase/verify/read/reset）")
+        return None
     uid = require_uid(c, args)
     if not uid:
         return None
     return uid
 
 
+def _resolve_target(c: ApiClient, args):
+    """Return ("esp", channel) or ("arm", uid), or None after printing an error."""
+    if getattr(args, "port", None) or getattr(args, "chip", None):
+        try:
+            data = c.get("/api/esp/channels")
+        except Exception as exc:
+            print(f"错误: 读取 ESP 通道失败: {exc}")
+            return None
+        channels = data.get("channels", [])
+        port = getattr(args, "port", None)
+        chip = getattr(args, "chip", None)
+        if port:
+            channels = [ch for ch in channels
+                        if str(ch.get("port", "")).lower() == port.lower()]
+        elif chip:
+            channels = [ch for ch in channels if str(ch.get("chip", "")).lower() == chip.lower()]
+        if not channels:
+            print("错误: 未发现匹配的 ESP USB Serial/JTAG 通道"
+                  + (f"（port={port}）" if port else "")
+                  + (f"（chip={chip}）" if chip else ""))
+            return None
+        if len(channels) > 1 and not port:
+            print("错误: 发现多个 ESP 通道，请用 --port 指定")
+            return None
+        return ("esp", channels[0])
+    uid = require_uid(c, args)
+    return ("arm", uid) if uid else None
+
+
+def _esp_common(args) -> dict:
+    return {
+        "chip": getattr(args, "chip", None) or "esp32s3",
+        "flash_mode": getattr(args, "flash_mode", None),
+        "flash_freq": getattr(args, "flash_freq", None),
+        "flash_size": getattr(args, "flash_size", None),
+    }
+
+
+def _esp_offset(args) -> int:
+    value = getattr(args, "flash_offset", None)
+    if value is not None:
+        return parse_int(value) or 0
+    return parse_int(getattr(args, "base_address", None)) or 0
+
+
 def _program(c: ApiClient, args):
-    uid = _require(c, args)
-    if not uid:
+    target = _resolve_target(c, args)
+    if target is None:
         return 1
+    kind, ident = target
     path = _resolve_file(args.file)
     if path is None:
         return 1
+    if kind == "esp":
+        payload = {
+            "file_path": path,
+            "base_address": _esp_offset(args),
+            "verify": not args.no_verify,
+            "reset": not args.no_reset,
+            "erase": args.erase,
+            **_esp_common(args),
+        }
+        pid_before = backend_pid(c.port)
+        data = c.post(f"/api/esp/{ident['uid']}/flash/program", payload)
+        _report_flash_result(args, "烧录", data, backend_port=c.port, pid_before=pid_before)
+        return 1 if not data.get("success") else 0
+    uid = ident
     payload = {
         "file_path": path,
         "verify": not args.no_verify,
@@ -137,9 +216,22 @@ def _program(c: ApiClient, args):
 
 
 def _erase(c: ApiClient, args):
-    uid = _require(c, args)
-    if not uid:
+    target = _resolve_target(c, args)
+    if target is None:
         return 1
+    kind, ident = target
+    if kind == "esp":
+        erase_type = "range" if args.type in ("range", "sector_range", "sector") else args.type
+        payload = {
+            "type": erase_type,
+            "address": parse_int(args.addr) or 0,
+            "size": parse_int(args.size) or 0,
+            **_esp_common(args),
+        }
+        data = c.post(f"/api/esp/{ident['uid']}/flash/erase", payload)
+        _report_flash_result(args, "擦除", data, bytes_key="bytes_erased")
+        return 1 if not data.get("success") else 0
+    uid = ident
     payload = {
         "type": args.type,
         "address": parse_int(args.addr) or 0,
@@ -153,12 +245,19 @@ def _erase(c: ApiClient, args):
 
 
 def _verify(c: ApiClient, args):
-    uid = _require(c, args)
-    if not uid:
+    target = _resolve_target(c, args)
+    if target is None:
         return 1
+    kind, ident = target
     path = _resolve_file(args.file)
     if path is None:
         return 1
+    if kind == "esp":
+        payload = {"file_path": path, "base_address": _esp_offset(args), **_esp_common(args)}
+        data = c.post(f"/api/esp/{ident['uid']}/flash/verify", payload)
+        _report_flash_result(args, "校验", data, bytes_key="bytes_verified")
+        return 1 if not data.get("success") else 0
+    uid = ident
     payload = {"file_path": path, "base_address": parse_int(args.base_address)}
     data = c.post(f"/api/probes/{uid}/flash/verify", payload)
     _report_flash_result(args, "校验", data, bytes_key="bytes_verified")
@@ -232,9 +331,36 @@ def _blank(c: ApiClient, args):
 
 
 def _read(c: ApiClient, args):
-    uid = _require(c, args)
-    if not uid:
+    target = _resolve_target(c, args)
+    if target is None:
         return 1
+    kind, ident = target
+    if kind == "esp":
+        payload = {
+            "address": parse_int(args.addr) or 0,
+            "size": parse_int(args.size) or 0,
+            "output_path": os.path.abspath(os.path.expanduser(args.out)) if args.out else "",
+            "flash_size": getattr(args, "flash_size", None),
+        }
+        data = c.post(f"/api/esp/{ident['uid']}/flash/read", payload)
+        if args.json_:
+            summary = {k: v for k, v in data.items() if k != "base64_data"}
+            raw = data.get("base64_data")
+            if raw and not args.out and len(raw) <= 8192:
+                summary["base64_data"] = raw
+                summary["data_encoding"] = "base64"
+            finish(args, summary, "")
+            return 0 if data.get("success") else 1
+        if not data.get("success"):
+            print(f"错误: {data.get('error')}")
+            return 1
+        base = data.get("base_address")
+        base_txt = f"0x{base:08X}" if isinstance(base, int) else str(base)
+        print(f"读取成功: {data.get('bytes_read')} 字节 (@{base_txt})"
+              + (f"  已保存: {data.get('output_path')}" if data.get("output_path") else "")
+              + f"  耗时 {data.get('duration_ms')}ms")
+        return 0
+    uid = ident
     payload = {
         "type": args.type,
         "address": parse_int(args.addr) or 0,
@@ -302,9 +428,19 @@ def _cancel(c: ApiClient, args):
 
 
 def _reset(c: ApiClient, args):
-    uid = _require(c, args)
-    if not uid:
+    target = _resolve_target(c, args)
+    if target is None:
         return 1
+    kind, ident = target
+    if kind == "esp":
+        payload = {"run": not args.no_run}
+        data = c.post(f"/api/esp/{ident['uid']}/reset", payload)
+        if args.json_:
+            finish(args, data, "")
+            return 0
+        print("复位成功" if data.get("success") else "复位失败")
+        return 0 if data.get("success") else 1
+    uid = ident
     payload = {"type": args.type, "run": not args.no_run}
     data = c.post(f"/api/probes/{uid}/reset", payload)
     if args.json_:

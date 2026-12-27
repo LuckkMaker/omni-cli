@@ -3,6 +3,12 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.66.0（2026-12-27）
+
+- 新增 ESP32-S3 USB Serial/JTAG Flash 通道：`omni flash program/erase/verify/read/reset` 支持 `--port COMx`、`--chip esp32s3`、`--flash-offset`、`--flash-mode/--flash-freq/--flash-size`（无需探针 UID）。
+- 配套 link 后端 ≥ **0.8.0**（新增 `EspSerialJtagBackend` 与 `/api/esp/channels`、`/api/esp/{uid}/flash/*` 路由）；`BACKEND_MIN_VERSION` 的 link 基线调整为 0.8.0。
+- ESP 路径只接受 `.bin` + 4K 对齐 Flash 偏移；串口被占用时明确返回占用错误。ARM `--uid` 路径不变。
+
 ## 0.65.0（2026-12-26）
 
 - 新增 **`omni build -c xtensa`** 构建档：使用 `xtensa.cmake` 工具链文件，GCC 取自
