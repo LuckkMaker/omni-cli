@@ -1,4 +1,4 @@
-# OMNI CLI 冒烟 / 集成测试
+﻿# OMNI CLI 冒烟 / 集成测试
 # 用法：
 #   .\cli-smoke.ps1                      # 只测只读/离线子集（安全）
 #   .\cli-smoke.ps1 -Firmware .\app.hex  # 追加破坏性 program/erase 回环（需确认板子可擦除）

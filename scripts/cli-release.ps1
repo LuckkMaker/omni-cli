@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     构建并打包独立的 OMNI CLI（Windows x64 portable）。
 

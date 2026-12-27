@@ -1,4 +1,4 @@
-# OMNI CLI 打包 / 安装（uv + wheel）
+﻿# OMNI CLI 打包 / 安装（uv + wheel）
 # 用法：
 #   .\scripts\cli-package.ps1                       # 构建 wheel 并安装到 <repo>\.venv
 #   .\scripts\cli-package.ps1 -NoBuild              # 跳过构建，仅重装已有 wheel
