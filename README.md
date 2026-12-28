@@ -179,6 +179,10 @@ SHA256SUMS.txt
 到 `resources\python`，而是把 bundle zip 作为离线载荷，用
 `omni backend install <zip>` 安装到用户级 store。
 
+ESP 服务 bundle 还会按 backend 的构建脚本收集 OpenOCD、Xtensa GDB 和 esptool
+sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
+`OMNI_OPENOCD`、`OMNI_GDB`、`OMNI_ESPTOOL_SITE_PACKAGES` 显式指向已安装的工具。
+
 安装包行为：
 
 - 按用户安装到 `%LOCALAPPDATA%\Programs\OMNI CLI\bin`，无需管理员；

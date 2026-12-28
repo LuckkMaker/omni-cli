@@ -150,10 +150,14 @@ if ($SkipBundles -and (Test-Path -LiteralPath $manifestPath)) {
 }
 
 $bundleResults = @()
+$appNames = @{
+    link = "omni-link-backend"
+    bus = "omni-bus-backend"
+    esp = "omni-esp-backend"
+    motor = "omni-motor-backend"
+}
 if ($SkipBundles) {
-    if ($existingByService.Count -eq 0) {
-        throw "omni-artifacts.json 没有已有 bundle，无法在 -SkipBundles 下复用"
-    }
+    $seenServices = @{}
     foreach ($service in ($existingByService.Keys | Sort-Object)) {
         $oldEntry = $existingByService[$service]
         $oldPath = Join-Path $BundleOutDir ([string]$oldEntry.file)
@@ -164,18 +168,38 @@ if ($SkipBundles) {
             throw "已有 bundle SHA-256 与清单不一致：$oldPath"
         }
         $bundleResults += $oldEntry
+        $seenServices[$service] = $true
+    }
+    # 并行/分服务构建后旧 manifest 可能只记录了最后一个服务；从构建输出补齐。
+    foreach ($service in @("link", "bus", "esp", "motor")) {
+        if ($seenServices.ContainsKey($service)) { continue }
+        $appName = $appNames[$service]
+        $builtManifest = Join-Path $OutputDir ".build\$service\$appName\backend-manifest.ini"
+        if (-not (Test-Path -LiteralPath $builtManifest)) { continue }
+        $manifest = Read-BackendManifest $builtManifest $service
+        $version = $manifest["version"]
+        $zipName = "omni-$service-backend-$version-win-x64.zip"
+        $zipPath = Join-Path $BundleOutDir $zipName
+        if (-not (Test-Path -LiteralPath $zipPath)) { continue }
+        $bundleResults += [pscustomobject][ordered]@{
+            kind = "backend-bundle"
+            service = $service
+            version = $version
+            protocol = [int]$manifest["protocol"]
+            sha256 = Get-Sha256 $zipPath
+            file = $zipName
+            artifactSha256 = $manifest["sha256"]
+            artifact = $manifest["artifact"]
+        }
+    }
+    if ($bundleResults.Count -eq 0) {
+        throw "没有可复用的 bundle；先去掉 -SkipBundles 构建"
     }
 } else {
     if (-not (Test-Path -LiteralPath (Join-Path $BackendSubmodule "common\backend_manifest.py"))) {
         Write-Host "ERROR: 未初始化 vendor/omni-backend 子模块。" -ForegroundColor Red
         Write-Host "  请执行: git submodule update --init --recursive" -ForegroundColor Yellow
         exit 1
-    }
-    $appNames = @{
-        link = "omni-link-backend"
-        bus = "omni-bus-backend"
-        esp = "omni-esp-backend"
-        motor = "omni-motor-backend"
     }
     foreach ($service in $Services) {
         $serviceScript = Join-Path $BackendSubmodule "$service\build.py"
