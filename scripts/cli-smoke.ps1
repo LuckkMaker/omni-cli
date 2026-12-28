@@ -1,4 +1,4 @@
-﻿# OMNI CLI 冒烟 / 集成测试
+# OMNI CLI 冒烟 / 集成测试
 # 用法：
 #   .\cli-smoke.ps1                      # 只测只读/离线子集（安全）
 #   .\cli-smoke.ps1 -Firmware .\app.hex  # 追加破坏性 program/erase 回环（需确认板子可擦除）
@@ -24,9 +24,11 @@ $RepoRoot  = Split-Path -Parent $ScriptDir
 function Resolve-BackendDir {
     if ($BackendDir) { return (Resolve-Path -LiteralPath $BackendDir).Path }
     if ($env:OMNI_BACKEND_DIR) { return $env:OMNI_BACKEND_DIR }
-    # submodule 布局：<omni-link>/vendor/omni-cli -> <omni-link>/vendor/omni-backend/link
-    $sub = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    # 本仓库的 backend submodule：omni-cli/vendor/omni-backend/link
+    $sub = Join-Path $RepoRoot "vendor\omni-backend\link"
     if (Test-Path -LiteralPath (Join-Path $sub "server.py")) { return $sub }
+    $legacy = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    if (Test-Path -LiteralPath (Join-Path $legacy "server.py")) { return $legacy }
     # 同级仓库布局：<workspace>/omni-cli 与 <workspace>/omni-backend 平级
     foreach ($sibling in @(
         (Join-Path (Split-Path -Parent $RepoRoot) "omni-backend\link"),

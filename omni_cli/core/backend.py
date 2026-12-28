@@ -1,4 +1,4 @@
-"""后端生命周期命令：backend start / stop / status / list。
+"""后端生命周期与 bundle 管理命令。
 
 多服务（link / bus / esp / motor）：
 
@@ -7,23 +7,27 @@
 - ``omni backend stop [link|bus|esp|motor]``：先优雅关停，失败再按端口定位进程树强杀。
 - ``omni backend status [link|bus|esp|motor]``：查该服务；不带位置参数时给出其余服务的汇总。
 - ``omni backend list``：列出所有已知服务的运行状态（等价于 status 的横向视图）。
+- ``omni backend install PATH``：把目录或 zip 中的 backend bundle 安装到 CLI 管理的 store。
+- ``omni backend installed [SERVICE]`` / ``resolve`` / ``uninstall``：管理已安装版本。
 """
 
+import json
 import sys
 import time
 
 from .. import __version__ as CLI_VERSION
+from . import backend_bundles
 from . import client as bclient
 from . import settings
 from .formatting import ctx_error
-from .options import common_parser
+from .options import common_parser, local_parser
 from .runtime import finish
 
 SERVICE_CHOICES = settings.service_names()
 
 
 def add_parser(sub):
-    bp = sub.add_parser("backend", help="后端生命周期管理（link / bus / esp / motor）")
+    bp = sub.add_parser("backend", help="后端生命周期与 bundle 管理（link / bus / esp / motor）")
     bsub = bp.add_subparsers(dest="backend_sub", metavar="<sub>")
 
     sp = bsub.add_parser("start", parents=[common_parser(include_service=False)], help="启动常驻后端进程")
@@ -43,6 +47,38 @@ def add_parser(sub):
 
     sp = bsub.add_parser("list", parents=[common_parser(include_service=False)], help="列出所有服务的运行状态")
     sp.set_defaults(func=_list)
+
+    sp = bsub.add_parser(
+        "install", parents=[local_parser()], help="安装 backend bundle（含 manifest 的目录或 zip）"
+    )
+    sp.add_argument("source", metavar="PATH", help="bundle 目录或 .zip 压缩包")
+    sp.add_argument(
+        "--force", action="store_true", default=False,
+        help="同版本内容不同或已安装目录损坏时强制替换",
+    )
+    sp.set_defaults(func=_install_bundle)
+
+    sp = bsub.add_parser("installed", parents=[local_parser()], help="列出 CLI 管理的 backend bundles")
+    sp.add_argument("service", nargs="?", default=None, choices=SERVICE_CHOICES, metavar="SERVICE",
+                    help="只列一个服务（默认全部）")
+    sp.add_argument(
+        "--verify", action="store_true", default=False, help="重新校验每个 bundle 的可执行文件哈希"
+    )
+    sp.set_defaults(func=_installed_bundles)
+
+    sp = bsub.add_parser("resolve", parents=[local_parser()], help="解析一个兼容的已安装 backend bundle")
+    sp.add_argument("service", nargs="?", default=None, choices=SERVICE_CHOICES, metavar="SERVICE",
+                    help="后端服务（默认 link）")
+    sp.add_argument("--protocol", type=int, default=None, metavar="N",
+                    help="只接受协议版本 N 的 bundle")
+    sp.add_argument("--min-version", default=None, metavar="VERSION",
+                    help="只接受不低于该版本的 bundle")
+    sp.set_defaults(func=_resolve_bundle)
+
+    sp = bsub.add_parser("uninstall", parents=[local_parser()], help="移除指定版本的 backend bundle")
+    sp.add_argument("service", choices=SERVICE_CHOICES, metavar="SERVICE", help="后端服务")
+    sp.add_argument("version", metavar="VERSION", help="要移除的 backend 版本")
+    sp.set_defaults(func=_uninstall_bundle)
 
 
 def _target(args) -> str:
@@ -296,3 +332,79 @@ def _list(args):
     for item in states:
         print(_format_state(item))
     return 0 if alive else 1
+
+
+def _install_bundle(args):
+    try:
+        bundle = backend_bundles.install_bundle(args.source, force=args.force)
+    except backend_bundles.BundleError as exc:
+        return ctx_error(str(exc))
+    human = (
+        f"已安装 backend bundle: {bundle.service}@{bundle.version} "
+        f"protocol={bundle.protocol}\n  {bundle.executable}"
+    )
+    finish(args, {"bundle": bundle.to_dict(), "store": backend_bundles.bundle_home()}, human)
+    return 0
+
+
+def _installed_bundles(args):
+    bundles, issues = backend_bundles.scan_installed(args.service, verify=args.verify)
+    payload = {
+        "store": backend_bundles.bundle_home(),
+        "bundles": [bundle.to_dict() for bundle in bundles],
+        "issues": issues,
+    }
+    if args.json_:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif not args.quiet:
+        print(f"store  {payload['store']}")
+        if not bundles:
+            print("未安装 backend bundle（用 `omni backend install <bundle>` 安装）")
+        for bundle in bundles:
+            print(
+                f"{bundle.service}@{bundle.version}  protocol={bundle.protocol}  "
+                f"{bundle.executable}"
+            )
+        for issue in issues:
+            print(f"警告: {issue}", file=sys.stderr)
+    return 1 if issues else 0
+
+
+def _resolve_bundle(args):
+    bundle = backend_bundles.resolve_bundle(
+        args.service, protocol=args.protocol, min_version=args.min_version
+    )
+    if bundle is None:
+        service = settings.service(args.service).name
+        constraints = []
+        if args.protocol is not None:
+            constraints.append(f"protocol={args.protocol}")
+        if args.min_version:
+            constraints.append(f">={args.min_version}")
+        suffix = ("（" + "，".join(constraints) + "）") if constraints else ""
+        return ctx_error(
+            f"未找到已安装的 {service} backend bundle{suffix}；"
+            f"请执行 `omni backend install <bundle>`（store: {backend_bundles.bundle_home()}）"
+        )
+    payload = dict(bundle.to_dict(), store=backend_bundles.bundle_home())
+    finish(args, payload, bundle.executable)
+    return 0
+
+
+def _uninstall_bundle(args):
+    service = settings.service(args.service).name
+    port, _info = bclient.select_healthy(settings.candidate_ports(service), service=service)
+    if port is not None:
+        return ctx_error(
+            f"后端（{service}）正在运行（端口 {port}）；请先执行 `omni backend stop {service}` 再卸载"
+        )
+    try:
+        removed = backend_bundles.remove_bundle(service, args.version)
+    except backend_bundles.BundleError as exc:
+        return ctx_error(str(exc))
+    finish(
+        args,
+        {"removed": True, "service": service, "version": args.version, "path": str(removed)},
+        f"已移除 backend bundle: {service}@{args.version}",
+    )
+    return 0

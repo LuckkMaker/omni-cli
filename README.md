@@ -3,7 +3,8 @@
 把 OMNI Link 的调试能力（探针、烧录、RTT、设备库、Commander）和 OMNI 工程配置能力统一到一个命令行入口，便于脚本化、CI 与自动化测试。
 
 > 本仓库是独立项目：OMNI Link / OMNI Bus **不再内置** CLI，`omni` 由本仓库单独
-> 安装（portable zip / wheel / 安装脚本）。调试/烧录命令仍通过 HTTP 调用后端。
+> 安装（portable zip / wheel / 安装脚本）。调试/烧录命令仍通过 HTTP 调用后端；
+> backend 作为独立 bundle 由 `omni backend install` 安装和管理。
 
 ## 定位
 
@@ -31,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.69.1**（支持 link protocol 2：link 已移除旧 ESP 路由/探针合并与串口依赖，ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针，不保留旧 ESP 语法；`motor` 命令域暂为占位）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.70.0**（支持 link protocol 2：link 已移除旧 ESP 路由/探针合并与串口依赖，ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针，不保留旧 ESP 语法；`motor` 命令域暂为占位）。本版新增 CLI 管理的 backend bundle store：`omni backend install <目录或zip>` 后，`start`/`--managed` 可独立启动 backend，不再要求先安装 GUI。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -49,8 +50,8 @@ powershell -File scripts\cli-package.ps1
 ```
 
 该脚本会：`uv build --wheel` → `uv pip install` 到仓库 `.venv` → 记录 link 后端目录 → 验证 `omni --version`。
-后端目录按以下顺序自动探测：`-BackendDir` 参数 → `OMNI_BACKEND_DIR` → submodule 布局
-（`<omni-link>/vendor/omni-backend/link`）→ 同级 `omni-backend/link` → 旧布局 `omni-link\python`。
+后端目录按以下顺序自动探测：`-BackendDir` 参数 → `OMNI_BACKEND_DIR` → 本仓
+`vendor/omni-backend/link` → 同级 `omni-backend/link` → 旧布局 `omni-link\python`。
 
 安装后 `omni` 位于 `.venv\Scripts\omni.exe`，激活 venv 后可直接使用：
 
@@ -130,14 +131,18 @@ zip 内包含 `omni.exe`、`README.md`、`LICENSE`、`install.ps1`、`uninstall.
   -PfxPath .\certs\omni.pfx -PfxPassword "******" -RequireSigned
 ```
 
-> portable zip 不包含调试后端；`omni build`、`boards`、`modules`、`toolchain` 等本地命令
-> 可独立使用，`probe/flash/debug/rtt` 需要已安装的 OMNI Link 后端或
-> `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
+> portable zip 不内嵌调试后端；下载或随应用附带的 backend bundle 可用
+> `omni backend install <含 manifest 的目录或 zip>` 安装到用户级 store，之后
+> `probe/flash/debug/rtt` 可由 `omni backend start` / `--managed` 独立启动。
+> `omni build`、`boards`、`modules`、`toolchain` 等本地命令始终不需要后端。
+> 迁移窗口内仍兼容已安装 GUI 自带的后端，或 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
 
-### 方式四：GUI 集成（已取消内置）
+### 方式四：GUI 安装器交付
 
-OMNI Link / OMNI Bus **不再内置** CLI：安装包只带各自后端，`omni` 由本仓库
-单独安装（portable zip / wheel / 独立安装脚本）。
+GUI 仓库（OMNI Link / Bus / Motor / Link ESP）不再带 `vendor/omni-backend`、
+`vendor/omni-cli` 子模块，也不自行编译 backend/CLI。它们用各自的
+`omni-artifacts.lock.json` 固定所需版本，构建时从此处生成的制品目录暂存 CLI 安装器
+和 service bundle zip；安装器先装 CLI，再交给 `omni backend install` 登记到共享 store。
 
 ## 构建与发布
 
@@ -151,6 +156,28 @@ OMNI Link / OMNI Bus **不再内置** CLI：安装包只带各自后端，`omni`
 
 `build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
 `scripts/cli-release.ps1`（发布包）与 `scripts/make-installer.ps1`（NSIS 安装包）。
+
+### 发布制品（GUI 的唯一来源）
+
+```powershell
+git submodule update --init --recursive
+.\scripts\build-artifacts.ps1                 # 默认构建 CLI Setup + 四个服务 bundle
+.\scripts\build-artifacts.ps1 -Services link,bus
+```
+
+输出到 `dist\release\`：
+
+```text
+OMNI-CLI-<version>-x64-setup.exe
+bundles\omni-<service>-backend-<version>-win-x64.zip
+omni-artifacts.json          # 版本、协议、文件、SHA-256
+SHA256SUMS.txt
+```
+
+`omni-cli/vendor/omni-backend` 是 backend 源码的固定版本来源；bundle 的
+`backend-manifest.ini` 仍由 backend 构建脚本生成。应用安装器不再复制私有 backend
+到 `resources\python`，而是把 bundle zip 作为离线载荷，用
+`omni backend install <zip>` 安装到用户级 store。
 
 安装包行为：
 
@@ -249,7 +276,7 @@ ESP 命令不接受探针 `--uid` 来选 ARM 探针；通道用 `--port` 或 `--
 > `--encoding utf-8`。`--json` 的 base64 与 `--out` 落盘不受影响。
 
 
-### `backend` — 后端生命周期（link / bus / esp / motor 四个服务）
+### `backend` — 后端生命周期与 bundle 管理（link / bus / esp / motor 四个服务）
 
 OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、独立登记表（`esp` 服务与
 `omni esp` 已落地；`motor` 命令域暂为占位）：
@@ -267,6 +294,10 @@ OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、
 | `stop [link\|bus\|esp\|motor]` | 停止后端：先走 HTTP 优雅关停；若后端僵死（事件循环被探针操作阻塞）则按端口定位进程树强杀，并等进程真正退出 |
 | `status [link\|bus\|esp\|motor]` | 查询运行状态（退出码 0=运行中，1=未运行；不带服务名时同时输出其余服务的汇总） |
 | `list` | 横向列出所有服务的运行状态（`--json` 给出 `services` 数组） |
+| `install PATH [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store；同版本同哈希幂等，不同哈希需 `--force` |
+| `installed [SERVICE] [--verify]` | 列出已安装 bundle（`--json` 含 `bundles` / `issues` / `store`）；`--verify` 重新校验可执行文件哈希 |
+| `resolve [SERVICE] [--protocol N] [--min-version V]` | 选出最高兼容版本；`--json` 返回 `service`、`version`、`protocol`、`executable`、`bundlePath` 等，供应用消费 |
+| `uninstall SERVICE VERSION` | 移除指定版本；该服务有运行中的后端时拒绝，需先 `backend stop` |
 
 ```powershell
 omni backend start              # link
@@ -275,7 +306,23 @@ omni backend status             # 四个服务各一行
 omni backend status --quiet; echo $LASTEXITCODE   # 仅看退出码，适合脚本
 omni backend list --json
 omni backend stop bus
+
+omni backend install .\omni-link-backend-bundle.zip
+omni backend installed
+omni backend resolve link --protocol 2 --json
 ```
+
+bundle store 位于 Windows `%LOCALAPPDATA%\omni\bundles`（可用 `OMNI_BUNDLE_HOME` 覆盖），
+布局为 `<store>/<service>/<version>/`。CLI 启动 backend 时的优先级：
+显式 `OMNI_BACKEND_EXE`/`OMNI_BACKEND_DIR` → 非 frozen 源码态的 `server.py` →
+store 中最高版本 bundle → 旧回退（CLI 同目录 exe、已安装 GUI 的私有 exe）。
+同版本不同哈希不会被静默覆盖；删除/升级前先检查运行中的服务。
+
+link 后端会把用户设备库、Pack、FLM 写到可写用户数据目录，而不是共享 bundle 版本目录：
+启动时 CLI/GUI 设置 `OMNI_DATA_DIR`（显式值优先；默认 `<link 状态目录>\data`，
+例如 `%LOCALAPPDATA%\omni-link\data`）。`install` 的目录来源若带有旧 GUI 的
+`packs/`、`flm/`、`user-devices.xml`，会把这些数据不覆盖地迁入用户目录，并且不会复制进
+bundle store。zip 安装包不携带用户数据。
 
 `stop` 不依赖运行时记录：即使后端由手动 `python server.py` 或 Electron 主进程拉起，
 也能按端口找到并停止，确保 J-Link 等探针句柄被释放。若优雅关停的清理被探针操作卡住，
@@ -286,8 +333,8 @@ omni backend stop bus
 `--service link|bus|esp|motor` 选择。`* status` 这类只查询的命令不接受 `--managed`
 （临时后端没有会话，查到的永远是空状态）。
 
-启动失败时会打印后端 stderr 末尾（例如缺 `pymodbus`），并提示安装对应 GUI 或设置
-`OMNI_BUS_STATE_DIR`；装了 GUI 的机器会自动复用其 `resources/python/` 里的后端。
+启动失败时会打印后端 stderr 末尾（例如缺 `pymodbus`）；只有 CLI 的机器可安装对应
+backend bundle，旧安装仍会回退复用 GUI 的 `resources/python/` 里的后端。
 
 ### `serial` — 串口收发（bus 服务）
 
@@ -1202,6 +1249,8 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 
 | 变量 | 说明 |
 | --- | --- |
+| `OMNI_BUNDLE_HOME` | CLI 管理的 backend bundle store 根目录（默认 `%LOCALAPPDATA%\omni\bundles` / `$XDG_DATA_HOME/omni/bundles`） |
+| `OMNI_DATA_DIR` | link 后端的用户库/Pack/FLM 可写目录；显式值优先，否则 CLI 启动时用 `<link 状态目录>\data` |
 | `OMNI_LINK_HOME` / `OMNI_BUS_HOME` | GUI 安装根目录（其下含 `resources\python`）。装在非默认盘符或便携目录时用于定位内置后端 |
 | `OMNI_BACKEND_DIR` | 后端根目录（含 `server.py`）。wheel 安装后用于定位后端 |
 | `OMNI_BACKEND_SERVER` | 直接指定 `server.py` 路径，优先级最高 |
@@ -1216,6 +1265,10 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 | `IDF_TOOLS_PATH` | ESP-IDF 工具目录（含 `tools/`、`python_env/`），用于自动发现 Xtensa GCC/esptool |
 
 `server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）→ 已安装 GUI 的内置后端（含注册表反查）。
+
+实际启动可执行文件时，若处于打包态或源码布局找不到 `server.py`，会先使用
+`OMNI_BUNDLE_HOME`/默认 store 中 `resolve` 出的最高版本 bundle，再回退到旧 GUI/同目录 exe。
+`omni backend resolve` 的 `--json` 字段是应用集成的稳定接口。
 
 已安装 GUI 的查找不依赖盘符：未设 `OMNI_*_HOME` 时，CLI 还会从注册表 `Uninstall` 键的
 `InstallLocation` / `DisplayIcon` / `UninstallString` 反推安装根目录，因此装到

@@ -1,4 +1,4 @@
-﻿# OMNI CLI 打包 / 安装（uv + wheel）
+# OMNI CLI 打包 / 安装（uv + wheel）
 # 用法：
 #   .\scripts\cli-package.ps1                       # 构建 wheel 并安装到 <repo>\.venv
 #   .\scripts\cli-package.ps1 -NoBuild              # 跳过构建，仅重装已有 wheel
@@ -23,9 +23,12 @@ if (-not (Test-Path $VenvPy)) { throw "找不到 venv 解释器: $VenvPy（先 n
 function Resolve-BackendDir {
     if ($BackendDir) { return (Resolve-Path -LiteralPath $BackendDir).Path }
     if ($env:OMNI_BACKEND_DIR) { return $env:OMNI_BACKEND_DIR }
-    # submodule 布局：<omni-link>/vendor/omni-cli -> <omni-link>/vendor/omni-backend/link
-    $sub = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    # 本仓库的 backend submodule：omni-cli/vendor/omni-backend/link
+    $sub = Join-Path $RepoRoot "vendor\omni-backend\link"
     if (Test-Path -LiteralPath (Join-Path $sub "server.py")) { return $sub }
+    # 演进前布局（旧 omni-cli 挂在应用 vendor 中）保持兼容。
+    $legacy = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    if (Test-Path -LiteralPath (Join-Path $legacy "server.py")) { return $legacy }
     # 同级仓库布局：<workspace>/omni-cli 与 <workspace>/omni-backend 平级
     foreach ($sibling in @(
         (Join-Path (Split-Path -Parent $RepoRoot) "omni-backend\link"),

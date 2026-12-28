@@ -150,6 +150,23 @@ def service_names() -> tuple[str, ...]:
     return tuple(_SERVICES)
 
 
+def backend_data_dir(service_name: Optional[str] = None, *, create: bool = False) -> Optional[str]:
+    """backend 自己的可写用户数据目录（与 bundle 安装目录、运行登记表分离）。
+
+    目前只有 link 后端消费 ``OMNI_DATA_DIR``（设备/Pack/FLM 用户库）；bus 的抓包临时目录
+    和 motor/esp 的状态已有各自约定，不在这里强行改变。link 的显式环境变量优先。
+    """
+
+    svc = service(service_name)
+    if svc.name != SERVICE_LINK:
+        return None
+    explicit = os.environ.get("OMNI_DATA_DIR")
+    path = os.path.abspath(explicit) if explicit else os.path.join(svc.state_dir(), "data")
+    if create:
+        os.makedirs(path, exist_ok=True)
+    return path
+
+
 # ---------------------------------------------------------------------------
 # 后端源码位置
 # ---------------------------------------------------------------------------

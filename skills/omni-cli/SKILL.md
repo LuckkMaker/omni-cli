@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.69.1+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例）、ESP32-S3 USB Serial/JTAG 烧录，以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.70.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例）、ESP32-S3 USB Serial/JTAG 烧录，以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。也支持用 omni backend install/installed/resolve/uninstall 管理独立后端 bundle。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,11 +23,11 @@ description: "用 omni CLI（omni-cli 0.69.1+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.69.1`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.70.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，服务表四个身份：`link`（ARM 探针/烧录/RTT/调试，protocol 2 / v1.0.0）、`bus`（串口/网络/USB）、`esp`（ESP USB Serial/JTAG 烧录）、`motor`（命令域暂占位） |
 | 后端版本基线 | link `0.8.0` / bus `0.6.0`（另登记 esp/motor `0.1.0`）；低于基线只提示、不阻断（命令按缺失字段降级） |
-| 后端接入 | 常驻 `omni backend start [link\|bus\|esp\|motor]` / `--managed`（临时拉起）/ `--backend-port`（接管已有） |
+| 后端接入 | CLI bundle store：`omni backend install <目录或zip>` → `omni backend resolve [service] --json`；运行用常驻 `backend start` / `--managed` / `--backend-port` |
 | Python | 3.11（技能脚本只用标准库，`python` 在 PATH 即可） |
 | 探针 | SEGGER J-Link Compact PLUS（UID `852001270`）；Geehy CMSIS-DAP（DAPLink，`VID_314B&PID_0101`） |
 | 目标 | STM32F407IG → `--target stm32f407xg` / `--jlink-device STM32F407IG`；G32F463RC → `--target g32f463xc` / `--jlink-device G32F463xC`；APM32F407 → `--target apm32f407xg` |
@@ -74,9 +74,17 @@ python -m omni_cli usb capture transfers --follow
 | 后端（`omni-backend/bus/**`） | 重跑 `.\scripts\dev-bus.ps1`（约 2 秒，会中断当前抓包） |
 
 - 只有发版、验证 frozen 产物、或给 OMNI Bus GUI 用时，才需要 `build.ps1` / `bus/build.py`。
-- 安装版 `omni.exe` 是 frozen 的，只会复用安装目录里的后端；源码后端只在
-  `python -m omni_cli` 下才会被探测到。两者共用 `%LOCALAPPDATA%\omni-bus\backend.json`，
-  **谁先启动谁被复用**——GUI 先开会把它自带的 0.2.0 后端拉起来。
+- 安装版 `omni.exe` 启动时优先用 CLI store 中最高版本的 backend bundle；没有 bundle 时
+  仍回退复用安装目录/已安装 GUI 的后端。`python -m omni_cli` 源码态优先用源码
+  `server.py`，不会误用 dist 旧 exe。两者共用 `%LOCALAPPDATA%\omni-bus\backend.json`，
+  **谁先启动谁被复用**——GUI 先开仍可能先启动其随包后端。
+- 只有 CLI 时先执行 `omni backend install D:\path\omni-bus-backend-bundle.zip`
+  （或包含 `backend-manifest.ini` 的目录）；`omni backend installed` 可检查 store，
+  `omni backend resolve bus --json` 返回 executable/version/protocol。`OMNI_BUNDLE_HOME`
+  可把 store 重定向到便携位置；`OMNI_BUNDLE_HOME` 默认是用户级数据目录，不是后端状态目录。
+  link 的用户库/Pack/FLM 不在 store 里：`OMNI_DATA_DIR` 指向可写用户目录（默认
+  `%LOCALAPPDATA%\omni-link\data`）；安装 CLI 管理的 link bundle 后不要手工往版本目录里
+  放设备库或 Pack。
 - 安装版装在非默认盘符时：`$env:OMNI_BUS_HOME = "D:\Program Files\OMNI Bus"`（CLI 会去
   `resources\python\omni-bus-backend.exe` 找后端；新版也会从注册表反查安装位置）。
 - 想用打包好的后端但不想安装：`$env:OMNI_BUS_BACKEND_EXE = "D:\...\omni-bus-backend.exe"`，

@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import settings
+from . import backend_bundles, settings
 
 
 class ApiError(Exception):
@@ -306,8 +306,9 @@ def pid_alive(pid: int) -> bool:
 def _backend_command(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
     """构造启动后端的命令：
 
-    - 打包态：使用与 CLI 同目录的 ``<service exe>``。
+    - 打包态：优先使用 CLI store 中最高版本的已安装 bundle。
     - 源码态：用当前解释器运行该服务的 ``server.py``，保证改动即时生效。
+    - 迁移回退：CLI 同目录或旧 GUI 安装里的 backend exe。
     与 Electron 主进程约定一致：传 ``--port 0``（自动分配），读 stdout 首行
     ``{"port": N}`` 即就绪。
     """
@@ -335,6 +336,11 @@ def _backend_command(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
     if not getattr(sys, "frozen", False) and os.path.exists(server_py):
         return [sys.executable, server_py, "--port", "0"]
 
+    # CLI 自己安装的 bundle 优先于旧 GUI 的私有副本；GUI 只配回退。
+    managed = backend_bundles.resolve_bundle(svc.name)
+    if managed is not None:
+        return [managed.executable, "--port", "0"]
+
     for exe in exes:
         if os.path.exists(exe):
             return [exe, "--port", "0"]
@@ -347,6 +353,7 @@ def _backend_command(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
     raise ApiError(
         0,
         f"未找到 {svc.name} 后端可执行文件（server.py: {server_py}）\n"
+        f"  请执行 `omni backend install <bundle>` 安装到 {backend_bundles.bundle_home()}；\n"
         f"  已安装的 {gui_name} 会被自动复用；装在其他盘符或便携目录时，"
         f"设置 {home_var} 指向安装根目录（其下应有 resources\\python）。\n"
         + autoinstall.describe_search(svc.name)
@@ -377,6 +384,16 @@ def _candidate_backend_exes(service_name: str = settings.DEFAULT_SERVICE) -> lis
     candidates.append(os.path.join(backend, "dist", svc.backend_subdir, svc.exe_name, exe_name))
     candidates.append(os.path.join(os.path.dirname(backend), "dist", svc.backend_subdir, svc.exe_name, exe_name))
     return candidates
+
+
+def _backend_process_env(service_name: str) -> dict[str, str]:
+    """启动 backend 的环境：给 link 指定用户级可写数据目录，避免写进只读/共享 bundle。"""
+
+    env = os.environ.copy()
+    data_dir = settings.backend_data_dir(service_name)
+    if data_dir and not env.get("OMNI_DATA_DIR"):
+        env["OMNI_DATA_DIR"] = data_dir
+    return env
 
 
 def _log_tail(log_file: str, lines: int = 15) -> str:
@@ -443,6 +460,7 @@ def start_managed(timeout: int = 30, service_name: str = settings.DEFAULT_SERVIC
         stdout=subprocess.PIPE,
         stderr=logf,
         text=True,
+        env=_backend_process_env(service_name),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     deadline = time.time() + timeout
@@ -487,6 +505,7 @@ def start_persistent(timeout: int = 30, service_name: str = settings.DEFAULT_SER
         stdout=handshake,
         stderr=logf,
         text=True,
+        env=_backend_process_env(service_name),
         creationflags=flags,
     )
     handshake.close()

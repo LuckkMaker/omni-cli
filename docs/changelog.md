@@ -3,6 +3,30 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.70.0（2026-12-28）
+
+- 新增 **CLI 管理的 backend bundle store**（`omni_cli.core.backend_bundles`）：
+  `omni backend install <目录或zip>` 校验已有 `backend-manifest.ini`（服务、版本、协议、
+  artifact、SHA-256）后安装到 `%LOCALAPPDATA%\omni\bundles`（`OMNI_BUNDLE_HOME` 可覆盖），
+  布局为 `<service>/<version>/`；支持目录/zip、同版本幂等、冲突拒绝、`--force` 原子替换，
+  拒绝路径穿越/符号链接 zip。
+- 新增 `omni backend installed [--verify]`、`omni backend resolve [--protocol N]
+  [--min-version V] [--json]`、`omni backend uninstall SERVICE VERSION`。`resolve --json`
+  为应用提供稳定字段：`service/version/protocol/artifact/sha256/commit/builtAt/bundlePath/manifest/executable`。
+  卸载运行中的服务和损坏/越界 bundle 有明确错误与原路径提示。
+- `client._backend_command` 的启动优先级变为：显式环境变量 → 非 frozen 源码 `server.py`
+  → CLI store 中最高版本 bundle → 旧 CLI 同目录/已安装 GUI exe 回退。仅安装 CLI 的机器
+  安装 bundle 后即可 `backend start` / `--managed`，不再依赖 GUI 私有 `resources/python`。
+- link 的用户数据（设备库/Pack/FLM）由启动环境写入 `OMNI_DATA_DIR`（默认 link 状态目录下
+  `data`），不会写进版本化的共享 bundle；从旧 `resources\python` 目录安装时会把已有用户
+  数据不覆盖地迁出，store 复制会忽略 `packs/`、`flm/`、`user-devices.xml` 和迁移标记。
+- 仓库纳入 `vendor/omni-backend` 子模块，并新增 `scripts/build-artifacts.ps1`：
+  由 CLI 仓库构建 CLI 安装器、四个服务 bundle zip、`omni-artifacts.json` 与
+  `SHA256SUMS.txt`。GUI 仓库不再带 backend/CLI 子模块，改为按 lock 文件消费这些预构建
+  制品；应用私有 backend 副本和构建期编译依赖退出。
+- 保留旧 GUI 自动探测与显式 `OMNI_BACKEND_EXE`/`OMNI_BACKEND_DIR` 兼容；不改后端握手、
+  `/api/health` 或运行登记表。新增离线单测覆盖安装/筛选/校验/恶意 zip/启动解析。
+
 ## 0.69.1（2026-12-28）
 
 - 后端健康检查与发现现在校验 `service`：`link` 命令不会再把 `bus`/`esp`/`motor`

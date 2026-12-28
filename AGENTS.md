@@ -126,20 +126,23 @@ Get-ChildItem tests\test_*.py | ForEach-Object { python -B $_.FullName }
   ```
 
   源码直跑无需安装；打包/发布用 `scripts/` 下的脚本与 `build.ps1`（wheel、独立 exe + NSIS 安装包）。
-  后端源码不在本仓：开发 `esp`/`bus` 等命令时按需启动 `omni-backend` 对应服务，或用
-  `--managed`/`--backend-port`/`scripts/dev-bus.ps1`；不要在 CLI 里复制后端实现。
+  后端源码是本仓的 `vendor/omni-backend` 子模块（独立仓库与发版）：开发 `esp`/`bus` 等
+  命令时用该子模块启动对应服务，或用 `--managed`/`--backend-port`/`scripts/dev-bus.ps1`；
+  不要在 CLI 包内复制后端实现。发布制品由 `scripts/build-artifacts.ps1` 生成。
 - **后端与 CLI 的分布关系**：
   - CLI 独立仓库独立安装（`pip` wheel / portable / `omni.exe` / NSIS 到
     `%LOCALAPPDATA%\Programs\OMNI CLI`），不内置进后端，也不长期塞进 GUI 的应用 `resources`；
-  - GUI 仓库（`omni-link` / `omni-bus` / `omni-motor` / `omni-link-esp`）通过
-    `vendor/omni-backend`、`vendor/omni-cli` 子模块固定版本；`omni-link`/`omni-bus`/
-    `omni-link-esp` 的安装器可内嵌 CLI 独立安装包作为可选组件；
+  - 本仓通过 `vendor/omni-backend` 子模块固定 backend 源码版本，并由
+    `scripts/build-artifacts.ps1` 产出 CLI 安装器与各服务 bundle zip；
+  - GUI 仓库（`omni-link` / `omni-bus` / `omni-motor` / `omni-link-esp`）不再带
+    `vendor/omni-backend`、`vendor/omni-cli` 子模块；它们用 `omni-artifacts.lock.json`
+    锁定本仓发布的 CLI/bundle 版本，构建时从制品目录暂存并由安装器交给 CLI 安装；
   - CLI 按 `%LOCALAPPDATA%/omni-{link,bus,esp,motor}/backend.json` 登记表、服务环境变量
     （`OMNI_STATE_DIR` / `OMNI_BUS_STATE_DIR` / `OMNI_ESP_STATE_DIR` / `OMNI_MOTOR_STATE_DIR`）、
     端口覆盖（`OMNI_BACKEND_PORT` / `OMNI_BUS_BACKEND_PORT` / `OMNI_ESP_BACKEND_PORT` /
-    `OMNI_MOTOR_BACKEND_PORT`）和 `--backend-port` 发现/复用后端；已装 GUI 的后端由
-    `core/autoinstall.py` 探测 `resources/python/...` 复用。源码态开发可用 `scripts/dev-bus.ps1`
-    或 `python -B ../omni-backend/<service>/server.py --port 0`。
+    `OMNI_MOTOR_BACKEND_PORT`）和 `--backend-port` 发现/复用后端；迁移窗口内
+    `core/autoinstall.py` 仍探测旧 GUI 的 `resources/python/...` 作为回退。源码态开发可用
+    `scripts/dev-bus.ps1` 或 `python -B vendor/omni-backend/<service>/server.py --port 0`。
 - 关键迁移约定（M27）：`omni esp` 只走独立 esp 服务；`omni flash` 只做 ARM 探针，旧
   `--port/--chip/--flash-offset` ESP 语法已按用户要求**无过渡删除**（argparse 退出码 2），
   不要重新加兼容别名/回退；`probe list` 只显示 ARM 探针，ESP 通道只由 `omni esp list` 显示。
