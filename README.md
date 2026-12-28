@@ -31,7 +31,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.69.0**（支持 link protocol 2：link 已移除旧 ESP 路由/探针合并与串口依赖，ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针，不保留旧 ESP 语法；`motor` 命令域暂为占位）。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.69.1**（支持 link protocol 2：link 已移除旧 ESP 路由/探针合并与串口依赖，ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针，不保留旧 ESP 语法；`motor` 命令域暂为占位）。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 

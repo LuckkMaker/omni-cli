@@ -22,8 +22,11 @@ GUI，安装包里的后端就能直接复用。安装包布局（electron-build
 探测只读文件系统与注册表，不执行任何进程。
 """
 
+import configparser
 import os
 from typing import Optional
+
+MANIFEST_FILENAME = "backend-manifest.ini"
 
 
 def _settings():
@@ -257,41 +260,115 @@ def candidate_homes(service_name: Optional[str] = None) -> list[str]:
     return out
 
 
-def backend_dirs(service_name: Optional[str] = None) -> list[str]:
-    """候选后端目录（安装包里后端与 CLI 同在 ``resources/python``）。"""
-    dirs: list[str] = []
+def _iter_backend_dirs(service_name: Optional[str] = None):
+    """遍历安装根目录与后端目录的配对（每目录只返回一次）。"""
+    svc = _settings().service(service_name)
     seen: set[str] = set()
-    for home in candidate_homes(service_name):
-        for path in _backend_dirs_in_home(home, service_name):
+    for home in candidate_homes(svc.name):
+        for path in _backend_dirs_in_home(home, svc.name):
             key = os.path.normcase(os.path.abspath(path))
             if key in seen:
                 continue
             seen.add(key)
-            dirs.append(path)
-    return dirs
+            yield home, os.path.abspath(path)
+
+
+def backend_dirs(service_name: Optional[str] = None) -> list[str]:
+    """候选后端目录（安装包里后端与 CLI 同在 ``resources/python``）。"""
+    return [path for _home, path in _iter_backend_dirs(service_name)]
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in str(version or "").strip().lstrip("v").split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _read_manifest_record(backend_dir: str, service_name: str) -> Optional[dict]:
+    """Read the backend manifest in one candidate directory.
+
+    Returns None when the manifest exists but belongs to another service or is
+    unreadable (never treat a foreign backend as a link/bus candidate). A legacy
+    directory without any manifest still gets an entry with an empty version so
+    old installs keep working as before.
+    """
+    manifest = os.path.join(backend_dir, MANIFEST_FILENAME)
+    legacy = os.path.join(backend_dir, "backend-version.txt")
+    if os.path.isfile(manifest):
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read(manifest, encoding="utf-8")
+            section = parser["backend"]
+            manifest_service = section.get("service", "").strip()
+            version = section.get("version", "").strip()
+        except Exception:
+            return None
+        if manifest_service != service_name or not version:
+            return None
+        return {"version": version, "protocol": section.get("protocol", "").strip(),
+                "sha256": section.get("sha256", "").strip(), "manifest": True}
+    if os.path.isfile(legacy):
+        try:
+            with open(legacy, "r", encoding="utf-8") as handle:
+                version = handle.readline().strip()
+        except OSError:
+            version = ""
+        return {"version": version, "protocol": "", "sha256": "", "manifest": False}
+    return {"version": "", "protocol": "", "sha256": "", "manifest": False}
+
+
+def _installed_candidates(service_name: str, exe_only: bool) -> list[dict]:
+    svc = _settings().service(service_name)
+    exe_name = svc.exe_name + (".exe" if os.name == "nt" else "")
+    explicit = os.environ.get(home_env_var(svc.name))
+    explicit_home = os.path.normcase(os.path.abspath(explicit)) if explicit else None
+    entries: list[dict] = []
+    for index, (home, path) in enumerate(_iter_backend_dirs(svc.name)):
+        exe = os.path.join(path, exe_name)
+        has_exe = os.path.isfile(exe)
+        if exe_only and not has_exe:
+            continue
+        if not exe_only and not has_exe and not os.path.isfile(os.path.join(path, "server.py")):
+            continue
+        record = _read_manifest_record(path, svc.name)
+        if record is None:
+            continue
+        version = record["version"]
+        is_explicit = bool(explicit_home and os.path.normcase(os.path.abspath(home)) == explicit_home)
+        key = (
+            int(is_explicit),
+            int(bool(version)),
+            _version_key(version) if version else (),
+            -index,
+        )
+        entries.append({
+            "key": key, "dir": path, "exe": exe if has_exe else None,
+            "version": version, "manifest": record["manifest"],
+        })
+    entries.sort(key=lambda item: item["key"], reverse=True)
+    return entries
 
 
 def find_installed_backend(service_name: Optional[str] = None) -> Optional[str]:
-    """返回已安装 GUI 的后端目录（含 server.py 或对应 exe），找不到返回 None。"""
+    """返回已安装 GUI 中版本最高的本服务后端目录；显式 HOME 仍最优先。"""
     svc = _settings().service(service_name)
-    for path in backend_dirs(svc.name):
-        if not os.path.isdir(path):
-            continue
-        if os.path.isfile(os.path.join(path, "server.py")):
-            return path
-        exe = os.path.join(path, svc.exe_name + (".exe" if os.name == "nt" else ""))
-        if os.path.isfile(exe):
-            return path
-    return None
+    entries = _installed_candidates(svc.name, exe_only=False)
+    return entries[0]["dir"] if entries else None
 
 
 def find_installed_exe(service_name: Optional[str] = None) -> Optional[str]:
-    """返回已安装 GUI 的后端可执行文件路径，找不到返回 None。"""
+    """返回已安装 GUI 中版本最高的本服务后端 exe；不再按注册表枚举顺序取第一个。"""
     svc = _settings().service(service_name)
-    for path in backend_dirs(svc.name):
-        exe = os.path.join(path, svc.exe_name + (".exe" if os.name == "nt" else ""))
-        if os.path.isfile(exe):
-            return exe
+    entries = _installed_candidates(svc.name, exe_only=True)
+    for entry in entries:
+        if entry["exe"]:
+            return entry["exe"]
     return None
 
 

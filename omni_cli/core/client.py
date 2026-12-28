@@ -102,21 +102,23 @@ class ApiClient:
     def delete(self, path: str) -> dict:
         return self.request("DELETE", path)
 
-    def health(self, timeout: float = 1.5) -> bool:
-        """轻量健康探测，不抛异常。"""
+    def health(self, timeout: float = 1.5, service: str | None = None) -> bool:
+        """轻量健康探测，不抛异常。指定 service 时同时校验后端身份。"""
         old = self.timeout
         self.timeout = timeout
         try:
             resp = self.request("GET", "/api/health")
-            return resp.get("status") == "ok"
+            if resp.get("status") != "ok":
+                return False
+            return service is None or resp.get("service") == service
         except Exception:
             return False
         finally:
             self.timeout = old
 
 
-def reachable(port: int, timeout: float = 1.5) -> bool:
-    return ApiClient(int(port), timeout).health(timeout)
+def reachable(port: int, timeout: float = 1.5, service: str | None = None) -> bool:
+    return ApiClient(int(port), timeout).health(timeout, service=service)
 
 
 # CLI 支持的最高后端协议版本。后端在 /api/health 里上报 protocol；
@@ -172,27 +174,58 @@ def version_warning(service: str, version) -> str | None:
     )
 
 
-def health_info(port: int, timeout: float = 1.5) -> dict | None:
-    """返回 /api/health 的完整响应；不可达或非 JSON 时返回 None。
+def health_info(port: int, timeout: float = 1.5, service: str | None = None) -> dict | None:
+    """返回 /api/health 的完整响应；不可达/非 JSON/服务身份不匹配时返回 None。
 
-    与 ``reachable`` 的区别：一次请求同时拿到 status/pid/protocol，供上层做
-    协议兼容判断，避免每条命令多打一次健康检查。
+    指定 ``service`` 时只接受同服务的健康响应，避免把别的 OMNI 服务
+    （或恰好返回 status=ok 的其它本地 HTTP 服务）当成目标后端。
     """
     client = ApiClient(int(port), timeout)
     try:
         info = client.get("/api/health")
     except Exception:
         return None
-    return info if info.get("status") == "ok" else None
+    if not isinstance(info, dict) or info.get("status") != "ok":
+        return None
+    if service is not None and info.get("service") != service:
+        return None
+    return info
 
 
-def backend_pid(port: int, timeout: float = 1.0) -> int | None:
-    """返回后端进程 pid；不可达或字段缺失时返回 None。
+def _semver_key(version) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in str(version or "").lstrip("v").split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def select_healthy(
+    ports: list[int], service: str | None = None, timeout: float = 1.5
+) -> tuple[int | None, dict | None]:
+    """在候选端口中选版本最高的健康后端；同版本保持优先顺序。"""
+    best = None
+    for index, port in enumerate(dict.fromkeys(int(p) for p in ports if p)):
+        info = health_info(port, timeout, service=service)
+        if info is None:
+            continue
+        key = (_semver_key(info.get("version")), -index)
+        if best is None or key > best[0]:
+            best = (key, port, info)
+    if best is None:
+        return None, None
+    return best[1], best[2]
+
+
+def backend_pid(port: int, timeout: float = 1.0, service: str | None = None) -> int | None:
+    """返回后端进程 pid；不可达、字段缺失或服务身份不匹配时返回 None。
 
     用于识别「操作期间后端被重启」：桌面端（OMNI Link）重启后端时，正在进行的
     擦除/编程/校验会被丢弃，回读拿到旧数据，看起来像是烧录失败或芯片写保护。
     """
-    info = health_info(port, timeout)
+    info = health_info(port, timeout, service=service)
     if not info:
         return None
     pid = info.get("pid")
@@ -393,10 +426,10 @@ def _read_handshake_line(stream, deadline: float) -> int:
             pass
 
 
-def _wait_reachable(port: int, deadline: float) -> bool:
-    """轮询端口的 /api/health，直到可达或超时。"""
+def _wait_reachable(port: int, deadline: float, service_name: str | None = None) -> bool:
+    """轮询端口的 /api/health，直到可达且服务身份匹配或超时。"""
     while time.time() < deadline:
-        if reachable(port):
+        if reachable(port, service=service_name):
             return True
         time.sleep(0.05)
     return False
@@ -430,7 +463,7 @@ def start_managed(timeout: int = 30, service_name: str = settings.DEFAULT_SERVIC
             kind="error",
         )
     # 端口 JSON 在 uvicorn 绑定 socket 之前就已打印，需等到真正可连才返回
-    if not _wait_reachable(port, deadline):
+    if not _wait_reachable(port, deadline, service_name):
         proc.kill()
         raise ApiError(0, "后端端口未在期限内就绪", kind="error")
     return proc, port
@@ -489,7 +522,7 @@ def start_persistent(timeout: int = 30, service_name: str = settings.DEFAULT_SER
             + _log_tail(svc.log_file()),
             kind="error",
         )
-    if not _wait_reachable(port, deadline):
+    if not _wait_reachable(port, deadline, svc.name):
         proc.kill()
         raise ApiError(
             0,
@@ -500,7 +533,7 @@ def start_persistent(timeout: int = 30, service_name: str = settings.DEFAULT_SER
     # 握手行在 bind 之前打印：刚“可达”也可能随即退出（端口被占、依赖缺失、
     # 父进程退出时被一起回收）。再确认一次，别把死掉的后端报成“已启动”。
     time.sleep(0.25)
-    if proc.poll() is not None or not _wait_reachable(port, time.time() + 3.0):
+    if proc.poll() is not None or not _wait_reachable(port, time.time() + 3.0, svc.name):
         try:
             proc.kill()
         except Exception:

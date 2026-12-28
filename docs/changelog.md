@@ -3,6 +3,16 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.69.1（2026-12-28）
+
+- 后端健康检查与发现现在校验 `service`：`link` 命令不会再把 `bus`/`esp`/`motor`
+  或恰好返回 `status=ok` 的其它本地 HTTP 服务当成目标后端；`backend stop` 不对身份不匹配的端口
+  发起关停或强杀。
+- 已安装后端选择读取各产物自带的 `backend-manifest.ini`，按服务与完整语义版本选出最高版本；
+  显式 `OMNI_*_HOME` 仍最优先，缺失清单的旧安装目录保持兼容。
+- 运行时登记表增加 `executable`；健康探测优先选择兼容服务中版本最高的实例。配后端 ≥ 0.1.0 的
+  `service/version` 字段与 `/api/health`（各服务既有契约，无需升级协议）。
+
 ## 0.69.0（2026-12-27）
 
 - 配套 **link 后端 1.0.0 / protocol 2**：link 已移除旧 `/api/esp/*`、ESP 探针合并与

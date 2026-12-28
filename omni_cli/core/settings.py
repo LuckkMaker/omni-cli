@@ -412,7 +412,8 @@ def candidate_ports(service_name: Optional[str] = None) -> list[int]:
     # 共享登记表：当前真正在跑的后端（应用托管 / 手工启动）——优先复用，
     # 避免 CLI 另起一个后端去抢同一设备。
     shared = read_shared_runtime(service_name)
-    if shared and shared.get("port"):
+    # 登记表写的是另一个服务（端口/文件被串写）时不能当本服务候选。
+    if shared and shared.get("service") in (None, service(service_name).name) and shared.get("port"):
         ports.append(int(shared["port"]))
     rt = read_runtime(service_name)
     if rt and rt.get("port"):

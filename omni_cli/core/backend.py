@@ -67,7 +67,7 @@ def _ports_for(name: str, args) -> list[int]:
 
 def _warn_version(name: str, port: int) -> None:
     """启动/复用后端后，版本低于 CLI 验证基线时提示一次（不阻断）。"""
-    hint = bclient.version_warning(name, (bclient.health_info(port) or {}).get("version"))
+    hint = bclient.version_warning(name, (bclient.health_info(port, service=name) or {}).get("version"))
     if hint:
         print(f"警告: {hint}", file=sys.stderr)
 
@@ -78,14 +78,13 @@ def _start(args):
         return problem
     name = _target(args)
 
-    # 已有可达后端（含应用托管 / 共享注册表发现的后端）则直接复用，
-    # 否则会再拉起一个后端去抢同一设备。
-    for p in _ports_for(name, args):
-        if p and bclient.reachable(p):
-            finish(args, {"running": True, "reused": True, "service": name, "port": p},
-                   f"后端（{name}）已在运行: 端口={p}（复用现有后端，未重复启动）")
-            _warn_version(name, p)
-            return 0
+    # 已有可达且 service 匹配的后端则直接复用；多实例时选择版本最高者。
+    reused_port, _info = bclient.select_healthy(_ports_for(name, args), service=name)
+    if reused_port is not None:
+        finish(args, {"running": True, "reused": True, "service": name, "port": reused_port},
+               f"后端（{name}）已在运行: 端口={reused_port}（复用现有后端，未重复启动）")
+        _warn_version(name, reused_port)
+        return 0
 
     info = bclient.start_persistent(args.timeout, name)
     human = f"后端（{name}）已启动: pid={info['pid']} 端口={info['port']}"
@@ -103,39 +102,51 @@ def _stop(args):
     pid = rt.get("pid") if rt else None
     ports = _ports_for(name, args)
 
-    # 关停前快照监听进程。必须按 PID 判活而不是看端口：uvicorn 优雅退出会先关闭
-    # 监听套接字、再跑 lifespan 清理，清理若被硬件操作卡住则进程仍活着占着设备——
-    # 只看端口会把「还在跑」误判成「已停止」。
-    listeners = _listener_pids(ports)
+    # 优雅关停只对 service 匹配的健康后端发起；其它服务即使端口碰撞也不能被误关。
+    healthy_port, _health = bclient.select_healthy(ports, service=name)
 
     # 1) 优雅关停：仅对能响应 HTTP 的后端有效。事件循环被 J-Link 等同步调用阻塞时
     #    /api/health 恒超时（僵死），走不了优雅路径，直接落到强杀。
-    for p in ports:
-        if p and bclient.reachable(p):
-            try:
-                bclient.ApiClient(p, args.timeout).post("/api/system/shutdown")
-            except Exception:
-                # 服务端在响应后立即退出，连接中断属正常现象
-                pass
-            # 等后端自身退出：其关停看门狗宽限期 10s（common/omni_service.install_shutdown），
-            # 这里多等几秒即可拿到干净结果，不必抢在它前面强杀。
-            if _wait_pids_gone(listeners, timeout=14.0):
-                settings.clear_runtime(name)
-                pid_txt = f"  pid={pid}" if pid else ""
-                finish(args, {"stopped": True, "service": name, "port": p, "pid": pid},
-                       f"后端（{name}）已停止: 端口={p}{pid_txt}")
-                return 0
-            break
+    if healthy_port is not None:
+        listeners = _listener_pids([healthy_port])
+        try:
+            bclient.ApiClient(healthy_port, args.timeout).post("/api/system/shutdown")
+        except Exception:
+            # 服务端在响应后立即退出，连接中断属正常现象
+            pass
+        # 等后端自身退出：其关停看门狗宽限期 10s（common.omni_service.install_shutdown），
+        # 这里多等几秒即可拿到干净结果，不必抢在它前面强杀。
+        if _wait_pids_gone(listeners, timeout=14.0):
+            settings.clear_runtime(name)
+            pid_txt = f"  pid={pid}" if pid else ""
+            finish(args, {"stopped": True, "service": name, "port": healthy_port, "pid": pid},
+                   f"后端（{name}）已停止: 端口={healthy_port}{pid_txt}")
+            return 0
 
-    # 2) 强杀：按端口定位真实监听进程，不依赖运行时记录——手动 `server.py` /
-    #    Electron 托管的后端没有 pid 记录，只有端口能找到它。stop() 连子树一起杀，
-    #    避免 venv 启动器留下的子进程继续持有设备句柄。
-    #    无监听进程时才回退到运行时 pid（后端存活但没在监听的场景）。
-    victims = _listener_pids(ports)
+    # 2) 强杀：只处理能确认归属本服务的端口（健康校验通过，或登记表明确标了本服务）；
+    #    不能只因候选端口碰撞就杀掉别的服务/项目。
+    target_ports: list[int] = [healthy_port] if healthy_port is not None else []
+    shared = settings.read_shared_runtime(name)
+    if shared and shared.get("service") == name:
+        try:
+            recorded_port = int(shared.get("port") or 0)
+        except (TypeError, ValueError):
+            recorded_port = 0
+        if recorded_port in ports and recorded_port not in target_ports:
+            target_ports.append(recorded_port)
+    rt_record = settings.read_runtime(name)
+    if rt_record:
+        try:
+            recorded_port = int(rt_record.get("port") or 0)
+        except (TypeError, ValueError):
+            recorded_port = 0
+        if recorded_port in ports and recorded_port not in target_ports:
+            target_ports.append(recorded_port)
+    victims = _listener_pids(target_ports)
     if not victims and pid and bclient.pid_alive(pid):
         victims = [int(pid)]
     if not victims:
-        return ctx_error(f"没有正在运行的后端（服务={name}；端口不可达，且未定位到监听进程）")
+        return ctx_error(f"没有正在运行的后端（服务={name}；端口不可达或服务身份不匹配）")
 
     for v in victims:
         bclient.stop(v)
@@ -189,19 +200,13 @@ def _probe(name: str, args, with_backend_port: bool = True) -> dict:
         ports.append(args.backend_port)
     ports += settings.candidate_ports(name)
 
-    port = None
+    port, health = bclient.select_healthy(ports, service=name)
     hung = False
-    health: dict = {}
-    for p in ports:
-        if not p:
-            continue
-        info = bclient.health_info(p)
-        if info is not None:
-            port, health = p, info
-            break
-        if bclient.port_open(p):
-            port, hung = p, True
-            break
+    if port is None:
+        for p in dict.fromkeys(p for p in ports if p):
+            if bclient.port_open(p) and bclient.health_info(p) is None:
+                port, hung = p, True
+                break
 
     return {
         "service": name,
@@ -209,10 +214,10 @@ def _probe(name: str, args, with_backend_port: bool = True) -> dict:
         "hung": hung,
         "pid": pid,
         "port": port,
-        "protocol": health.get("protocol"),
-        "version": health.get("version"),
+        "protocol": health.get("protocol") if health else None,
+        "version": health.get("version") if health else None,
         "minVersion": bclient.BACKEND_MIN_VERSION.get(name),
-        "outdated": bclient.backend_outdated(name, health.get("version")),
+        "outdated": bclient.backend_outdated(name, (health or {}).get("version")),
     }
 
 

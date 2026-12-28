@@ -122,7 +122,7 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
     """
     if args.managed:
         proc, port = client.start_managed(args.timeout, service_name)
-        info = client.health_info(port)
+        info = client.health_info(port, service=service_name)
         if info is not None:
             _warn_backend(service_name, info)
         return client.ApiClient(port, args.timeout), lambda: client.stop(proc.pid), []
@@ -132,14 +132,16 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
         ports.append(args.backend_port)
     ports += settings.candidate_ports(service_name)
 
+    # 只接受 service 与目标一致的健康响应；多个实例时优先版本最高者。
+    port, info = client.select_healthy(ports, service=service_name)
+    if info is not None and port is not None:
+        _warn_backend(service_name, info)
+        return client.ApiClient(port, args.timeout), None, []
+
+    # 没有匹配服务时再区分“没进程”与“端口可连但 HTTP 不通/服务身份不匹配”。
     hung: list[int] = []
-    for p in ports:
-        info = client.health_info(p)
-        if info is not None:
-            _warn_backend(service_name, info)
-            return client.ApiClient(p, args.timeout), None, []
-        # 健康检查失败：区分“没进程”（连接被拒）与“进程僵死”（TCP 可连但 HTTP 超时）
-        if client.port_open(p):
+    for p in dict.fromkeys(p for p in ports if p):
+        if client.port_open(p) and client.health_info(p) is None:
             hung.append(p)
     return None, None, hung
 
