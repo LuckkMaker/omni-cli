@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     构建 OMNI 平台的发布制品（CLI 安装器 + backend bundles）。
 
