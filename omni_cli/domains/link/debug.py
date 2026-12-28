@@ -14,9 +14,10 @@ import sys
 import urllib.parse
 
 from ...core.client import ApiClient
+from ...core import channels as channel_discovery
 from ...core.formatting import render_table
 from ...core.options import common_parser
-from ...core.runtime import finish, run_command
+from ...core.runtime import finish, run_command, run_unified_command
 from ...core.util import bounded_int, parse_int, require_uid
 
 
@@ -27,28 +28,33 @@ def add_parser(sub):
     # ── 执行控制 ──────────────────────────────
     s = ps.add_parser("status", parents=[common_parser()], help="查询目标状态（halted/running + PC）")
     _uid(s)
-    s.set_defaults(func=run_command(_status))
+    _esp_port(s)
+    s.set_defaults(func=run_unified_command(_status, services=("link", "esp")))
 
     s = ps.add_parser("halt", parents=[common_parser()], help="暂停目标")
     _uid(s)
-    s.set_defaults(func=run_command(_halt))
+    _esp_port(s)
+    s.set_defaults(func=run_unified_command(_halt, services=("link", "esp")))
 
     s = ps.add_parser("run", parents=[common_parser()], help="继续运行")
     _uid(s)
-    s.set_defaults(func=run_command(_run))
+    _esp_port(s)
+    s.set_defaults(func=run_unified_command(_run, services=("link", "esp")))
 
     s = ps.add_parser("step", parents=[common_parser()], help="单步执行（源码级；无 DWARF 时退化为指令级）")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--mode", choices=["into", "over", "out"], default="into",
                    help="into=进入(默认) / over=跳过 / out=跳出")
-    s.set_defaults(func=run_command(_step))
+    s.set_defaults(func=run_unified_command(_step, services=("link", "esp")))
 
     s = ps.add_parser("reset", parents=[common_parser()],
                       help="复位目标（默认复位并暂停；与 flash reset 相反）")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--mode", choices=["halt", "run", "break-symbol"], default="halt",
                    help="halt=复位暂停(默认) / run=复位运行 / break-symbol=复位运行并停在入口符号")
-    s.set_defaults(func=run_command(_reset))
+    s.set_defaults(func=run_unified_command(_reset, services=("link", "esp")))
 
     s = ps.add_parser("run-to-cursor", parents=[common_parser()], help="运行到指定源码行后暂停")
     _uid(s)
@@ -61,11 +67,13 @@ def add_parser(sub):
     se = s.add_subparsers(dest="debug_elf_sub", metavar="<sub>")
     ss = se.add_parser("load", parents=[common_parser()], help="加载 ELF/AXF（后端按 uid 保存）")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("path", help="ELF/AXF 文件路径")
-    ss.set_defaults(func=run_command(_elf_load))
+    ss.set_defaults(func=run_unified_command(_elf_load, services=("link", "esp")))
     ss = se.add_parser("info", parents=[common_parser()], help="查询已加载的 ELF")
     _uid(ss)
-    ss.set_defaults(func=run_command(_elf_info))
+    _esp_port(ss)
+    ss.set_defaults(func=run_unified_command(_elf_info, services=("link", "esp")))
     s.set_defaults(func=run_command(_usage("debug elf <load|info>")))
 
     # ── 源码（用于获取 bp 所需的 file:line）────
@@ -73,27 +81,32 @@ def add_parser(sub):
     sc = s.add_subparsers(dest="debug_src_sub", metavar="<sub>")
     ss = sc.add_parser("files", parents=[common_parser()], help="列出 ELF 中的源文件")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("--filter", help="按路径子串过滤")
-    ss.set_defaults(func=run_command(_src_files))
+    ss.set_defaults(func=run_unified_command(_src_files, services=("link", "esp")))
     ss = sc.add_parser("line", parents=[common_parser()], help="地址 → 源码位置（文件/行/函数）")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("--addr", required=True, help="地址（hex 或符号表达式）")
-    ss.set_defaults(func=run_command(_src_line))
+    ss.set_defaults(func=run_unified_command(_src_line, services=("link", "esp")))
     ss = sc.add_parser("content", parents=[common_parser()], help="读取源文件内容（带行号）")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("file", help="源文件（ELF 中记录的路径或其后缀）")
     ss.add_argument("--start", type=int, help="起始行（默认 1）")
     ss.add_argument("--end", type=int, help="结束行（默认文件末尾）")
-    ss.set_defaults(func=run_command(_src_content))
+    ss.set_defaults(func=run_unified_command(_src_content, services=("link", "esp")))
     ss = sc.add_parser("search", parents=[common_parser()], help="在全部源文件中做文本搜索")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("query", help="搜索关键字")
     ss.add_argument("--limit", type=int, default=200, help="最大结果数（默认 200）")
-    ss.set_defaults(func=run_command(_src_search))
+    ss.set_defaults(func=run_unified_command(_src_search, services=("link", "esp")))
     ss = sc.add_parser("symbol", parents=[common_parser()], help="按名字解析符号定义位置")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("name", help="符号名")
-    ss.set_defaults(func=run_command(_src_symbol))
+    ss.set_defaults(func=run_unified_command(_src_symbol, services=("link", "esp")))
     s.set_defaults(func=run_command(_usage("debug src <files|line|content|search|symbol>")))
 
     # ── 源码行断点 ────────────────────────────
@@ -102,39 +115,46 @@ def add_parser(sub):
 
     ss = sb.add_parser("add", parents=[common_parser()], help="按源码行设置断点")
     _uid(ss)
-    ss.add_argument("--file", required=True, help="源文件（ELF 中记录的路径或其后缀）")
-    ss.add_argument("--line", type=int, required=True, help="行号")
+    _esp_port(ss)
+    ss.add_argument("--address", help="断点地址（ESP 使用硬件地址断点；ARM 用 --file/--line）")
+    ss.add_argument("--file", help="源文件（ELF 中记录的路径或其后缀）")
+    ss.add_argument("--line", type=int, help="行号")
     ss.add_argument("--mode", choices=["break", "log", "execute"], default="break",
                     help="断点模式（默认 break）")
     ss.add_argument("--condition", help="触发条件表达式")
-    ss.set_defaults(func=run_command(_bp_add))
+    ss.set_defaults(func=run_unified_command(_bp_add, services=("link", "esp")))
 
     ss = sb.add_parser("list", parents=[common_parser()], help="列出当前全部断点")
     _uid(ss)
-    ss.set_defaults(func=run_command(_bp_list))
+    _esp_port(ss)
+    ss.set_defaults(func=run_unified_command(_bp_list, services=("link", "esp")))
 
     ss = sb.add_parser("del", parents=[common_parser()], help="删除断点（--address 或 --file+--line）")
     _uid(ss)
     _bp_locator(ss)
-    ss.set_defaults(func=run_command(_bp_del))
+    _esp_port(ss)
+    ss.set_defaults(func=run_unified_command(_bp_del, services=("link", "esp")))
 
     for name, help_ in [("enable", "启用断点"), ("disable", "停用断点（保留记录）")]:
         ss = sb.add_parser(name, parents=[common_parser()], help=help_)
         _uid(ss)
         _bp_locator(ss)
-        ss.set_defaults(func=run_command(_bp_toggle))
+        _esp_port(ss)
+        ss.set_defaults(func=run_unified_command(_bp_toggle, services=("link", "esp")))
 
     ss = sb.add_parser("clear", parents=[common_parser()], help="清除全部断点")
     _uid(ss)
-    ss.set_defaults(func=run_command(_bp_clear))
+    _esp_port(ss)
+    ss.set_defaults(func=run_unified_command(_bp_clear, services=("link", "esp")))
 
     s.set_defaults(func=run_command(_usage("debug bp <add|list|del|enable|disable|clear>")))
 
     # ── 寄存器 ────────────────────────────────
     s = ps.add_parser("regs", parents=[common_parser()], help="读取 CPU 核心寄存器")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--filter", help="按名称子串过滤（如 pc / r1）")
-    s.set_defaults(func=run_command(_regs))
+    s.set_defaults(func=run_unified_command(_regs, services=("link", "esp")))
 
     # ── 内存 ──────────────────────────────────
     s = ps.add_parser("mem", help="内存读写")
@@ -142,13 +162,25 @@ def add_parser(sub):
 
     ss = sm.add_parser("read", parents=[common_parser()], help="读取内存并 hex dump")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("--addr", required=True, help="起始地址（hex 或符号表达式，如 0x20000000 / &counter）")
     ss.add_argument("--size", type=bounded_int(1024, label="读取字节数"), default=64,
                     help="读取字节数（1-1024，默认 64）")
     ss.add_argument("--block", action=argparse.BooleanOptionalAction, default=True,
                     help="阻塞读：等探针空闲再读（默认开）。RTT 抓取会占探针锁，"
                          "关掉后用非侵入读取，被占用时跳过并报错")
-    ss.set_defaults(func=run_command(_mem_read))
+    ss.set_defaults(func=run_unified_command(_mem_read, services=("link", "esp")))
+
+    ss = sm.add_parser("write", parents=[common_parser()],
+                       help="写入内存（当前支持 ESP USB-JTAG；ARM 请用 debug watch set）")
+    _uid(ss)
+    _esp_port(ss)
+    ss.add_argument("--addr", required=True, help="起始地址（hex/十进制）")
+    ss.add_argument("--width", type=int, choices=[8, 16, 32, 64], default=32,
+                    help="写入位宽（默认 32）")
+    ss.add_argument("--data", nargs="+", required=True,
+                    help="写入值（hex/十进制，按 --width）")
+    ss.set_defaults(func=run_unified_command(_mem_write, services=("link", "esp")))
 
     ss = sm.add_parser("resolve", parents=[common_parser()], help="解析地址表达式（hex / &符号 / name[下标]）")
     _uid(ss)
@@ -164,53 +196,61 @@ def add_parser(sub):
     # ── 调用栈 / 局部变量 ─────────────────────
     s = ps.add_parser("stack", parents=[common_parser()], help="调用栈回溯（需目标暂停）")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--locals", action="store_true", help="同时展开每帧的局部变量/形参")
-    s.set_defaults(func=run_command(_stack))
+    s.set_defaults(func=run_unified_command(_stack, services=("link", "esp")))
 
     s = ps.add_parser("locals", parents=[common_parser()], help="当前函数局部变量/形参（需目标暂停）")
     _uid(s)
-    s.set_defaults(func=run_command(_locals))
+    _esp_port(s)
+    s.set_defaults(func=run_unified_command(_locals, services=("link", "esp")))
 
     # ── 反汇编 ────────────────────────────────
     s = ps.add_parser("disasm", parents=[common_parser()], help="反汇编指定地址")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--addr", required=True, help="起始地址（hex 或符号表达式）")
     s.add_argument("--length", type=int, default=64, help="读取字节数（默认 64）")
     s.add_argument("--count", type=int, default=32, help="最大指令条数（默认 32）")
-    s.set_defaults(func=run_command(_disasm))
+    s.set_defaults(func=run_unified_command(_disasm, services=("link", "esp")))
 
     # ── 函数 / 调用图 ─────────────────────────
     s = ps.add_parser("functions", parents=[common_parser()], help="列出 ELF 中的函数")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--filter", help="按名称子串过滤")
     s.add_argument("--offset", type=int, default=0, help="分页偏移（默认 0）")
     s.add_argument("--limit", type=int, default=200, help="每页数量（默认 200）")
-    s.set_defaults(func=run_command(_functions))
+    s.set_defaults(func=run_unified_command(_functions, services=("link", "esp")))
 
     s = ps.add_parser("callgraph", parents=[common_parser()], help="查看函数直接调用的函数（callees）")
     _uid(s)
+    _esp_port(s)
     s.add_argument("--addr", required=True, help="函数地址（hex 或符号）")
-    s.set_defaults(func=run_command(_callgraph))
+    s.set_defaults(func=run_unified_command(_callgraph, services=("link", "esp")))
 
     # ── 悬停 / Watch 求值 ─────────────────────
     s = ps.add_parser("hover", parents=[common_parser()], help="悬停求值（函数地址 / 变量值）")
     _uid(s)
+    _esp_port(s)
     s.add_argument("name", help="标识符（函数名 / 变量名）")
-    s.set_defaults(func=run_command(_hover))
+    s.set_defaults(func=run_unified_command(_hover, services=("link", "esp")))
 
     s = ps.add_parser("watch", help="Watch 表达式求值与写入")
     sw = s.add_subparsers(dest="debug_watch_sub", metavar="<sub>")
     ss = sw.add_parser("eval", parents=[common_parser()], help="按表达式求值（var.field / arr[i] / *ptr / &x）")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("expr", help="C 表达式或标识符")
-    ss.set_defaults(func=run_command(_watch_eval))
+    ss.set_defaults(func=run_unified_command(_watch_eval, services=("link", "esp")))
     ss = sw.add_parser("set", parents=[common_parser()], help="写入内存或寄存器（需目标暂停）")
     _uid(ss)
+    _esp_port(ss)
     ss.add_argument("--address", help="内存地址（hex 或符号表达式），与 --register 二选一")
     ss.add_argument("--size", type=int, default=4, help="写入字节数（默认 4，1-8）")
     ss.add_argument("--register", help="寄存器名（如 r0 / pc）")
     ss.add_argument("--value", required=True, help="要写入的值（支持 0x 前缀）")
-    ss.set_defaults(func=run_command(_watch_set))
+    ss.set_defaults(func=run_unified_command(_watch_set, services=("link", "esp")))
     s.set_defaults(func=run_command(_usage("debug watch <eval|set>")))
 
     # ── 外设 / 内核外设 ───────────────────────
@@ -256,52 +296,106 @@ def add_parser(sub):
 # ── 执行控制 ──────────────────────────────
 
 def _status(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/debug/status")
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.get(f"/api/esp/{uid}/debug/status")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/debug/status")
     finish(args, data, _state_text(data))
+    if (choice["backend"] == "esp" and not getattr(args, "json_", False)
+            and not getattr(args, "quiet", False) and data.get("gdb_port")):
+        print(f"GDB 端口: {data['gdb_port']}  "
+              f"（xtensa-esp32s3-elf-gdb 连接 target extended-remote 127.0.0.1:{data['gdb_port']}；"
+              f"连接期间保持会话，flash 会需停止/占用该会话）")
     # 会话失效/状态不可信时 success=false：必须让脚本拿到非零退出码（P2-1）
     return 0 if data.get("success", True) else 1
 
 
 def _halt(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/debug/halt")
-    payload, st = _with_state(c, uid, data)
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.post(f"/api/esp/{uid}/debug/halt")
+        payload = {**data, "status_after": dict(data)}
+        st = _state_text(data, bare=True)
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/debug/halt")
+        payload, st = _with_state(cl, uid, data)
     finish(args, payload, f"已暂停  ({st})")
     return 0 if data.get("success") else 1
 
 
 def _run(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/debug/continue")
-    payload, st = _with_state(c, uid, data)
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.post(f"/api/esp/{uid}/debug/run")
+        payload = {**data, "status_after": dict(data)}
+        st = _state_text(data, bare=True)
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/debug/continue")
+        payload, st = _with_state(cl, uid, data)
     finish(args, payload, f"已继续运行  ({st})")
     return 0 if data.get("success") else 1
 
 
 def _step(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.post(f"/api/esp/{uid}/debug/step", {"mode": args.mode})
+        payload = {**data, "status_after": dict(data)}
+        finish(args, payload, f"单步({args.mode})完成  ({_state_text(data, bare=True)})")
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/debug/step", {"mode": args.mode})
-    payload, st = _with_state(c, uid, data)
+    data = cl.post(f"/api/probes/{uid}/zone/debug/step", {"mode": args.mode})
+    payload, st = _with_state(cl, uid, data)
     finish(args, payload, f"单步({args.mode})完成  ({st})")
     return 0 if data.get("success") else 1
 
 
 def _reset(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.post(f"/api/esp/{uid}/debug/reset", {"mode": args.mode})
+        payload = {**data, "status_after": dict(data)}
+        what = "已复位并暂停" if data.get("halted") else "已复位并运行"
+        finish(args, payload, f"{what}  ({_state_text(data, bare=True)})")
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
     mode = "break_symbol" if args.mode == "break-symbol" else args.mode
-    data = c.post(f"/api/probes/{uid}/zone/debug/reset", {"mode": mode})
-    payload, st = _with_state(c, uid, data)
+    data = cl.post(f"/api/probes/{uid}/zone/debug/reset", {"mode": mode})
+    payload, st = _with_state(cl, uid, data)
     if args.mode == "break-symbol":
         symbol = data.get("symbol")
         if data.get("halted"):
@@ -332,14 +426,22 @@ def _run_to_cursor(c: ApiClient, args):
 # ── ELF ──────────────────────────────────
 
 def _elf_load(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
     path = os.path.abspath(os.path.expanduser(args.path))
     if not os.path.isfile(path):
         print(f"错误: 文件不存在: {path}")
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/elf/load", {"path": path})
+    if choice["backend"] == "esp":
+        data = clients["esp"].post(f"/api/esp/{choice['uid']}/debug/elf", {"path": path})
+        finish(args, data, f"ELF 已加载: {data.get('path', path)}")
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
+    if not uid:
+        return 1
+    data = cl.post(f"/api/probes/{uid}/zone/elf/load", {"path": path})
     files = data.get("source_files") or []
     human = (f"ELF 已加载: {data.get('path')}\n"
              f"  源文件 {len(files)} 个  函数 {data.get('function_count')} 个  "
@@ -349,10 +451,17 @@ def _elf_load(c: ApiClient, args):
 
 
 def _elf_info(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/elf/info")
+    if choice["backend"] == "esp":
+        data = clients["esp"].get(f"/api/esp/{choice['uid']}/debug/elf")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/elf/info")
     loaded = data.get("loaded")
     finish(args, data, f"已加载: {'是' if loaded else '否'}  路径: {data.get('path') or '-'}")
     return 0
@@ -361,10 +470,17 @@ def _elf_info(c: ApiClient, args):
 # ── 源码 ──────────────────────────────────
 
 def _src_files(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/source/files")
+    if choice["backend"] == "esp":
+        data = clients["esp"].get(f"/api/esp/{choice['uid']}/debug/source/files")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/source/files")
     files = data.get("files", [])
     if args.filter:
         needle = args.filter.lower()
@@ -382,13 +498,28 @@ def _src_files(c: ApiClient, args):
 
 
 def _src_line(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    addr = _resolve_addr(c, uid, args.addr)
-    if addr is None:
-        return 1
-    data = c.get(f"/api/probes/{uid}/zone/source/line?address={addr}")
+    if choice["backend"] == "esp":
+        try:
+            addr = parse_int(args.addr)
+        except ValueError as exc:
+            print(f"错误: ESP src line 需要 0x 地址（符号表达式未接入 GDB）：{exc}", file=sys.stderr)
+            return 1
+        if addr is None:
+            return 1
+        data = clients["esp"].get(
+            f"/api/esp/{choice['uid']}/debug/source/line?address={addr}")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        addr = _resolve_addr(cl, uid, args.addr)
+        if addr is None:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/source/line?address={addr}")
     line = data.get("line") or {}
     if not line.get("file"):
         finish(args, data, f"{_addr(addr)} 无对应源码行（可能未加载 ELF 或该地址无调试信息）")
@@ -402,14 +533,46 @@ def _src_line(c: ApiClient, args):
 # ── 源码行断点 ────────────────────────────
 
 def _bp_add(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        if getattr(args, "address", None):
+            try:
+                addr = parse_int(args.address)
+            except ValueError as exc:
+                print(f"错误: --address: {exc}", file=sys.stderr)
+                return 2
+            if addr is None:
+                return 2
+            data = cl.post(f"/api/esp/{uid}/debug/bp",
+                           {"address": addr, "length": 2, "hardware": True})
+            finish(args, data, f"断点已设置 @{_addr(addr)}（ESP 硬件断点）")
+        elif getattr(args, "file", None) and getattr(args, "line", None) is not None:
+            data = cl.post(f"/api/esp/{uid}/debug/bp",
+                           {"file": args.file, "line": args.line,
+                            "length": 2, "hardware": True})
+            addr = data.get("address")
+            addr_s = _addr(addr) if isinstance(addr, int) else "-"
+            finish(args, data,
+                   f"断点已设置 {args.file}:{args.line} @{addr_s}（ESP 硬件断点，GDB 解析）")
+        else:
+            print("错误: ESP 断点需要 --address 或 --file + --line", file=sys.stderr)
+            return 2
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
+    if not getattr(args, "file", None) or getattr(args, "line", None) is None:
+        print("错误: ARM 断点需要 --file 和 --line", file=sys.stderr)
+        return 2
     payload = {
         "file": args.file, "line": args.line, "set": True,
         "enabled": True, "condition": args.condition, "mode": args.mode,
     }
-    data = c.post(f"/api/probes/{uid}/zone/debug/breakpoint", payload)
+    data = cl.post(f"/api/probes/{uid}/zone/debug/breakpoint", payload)
     addr = data.get("address")
     addr_s = f"0x{addr:08X}" if isinstance(addr, int) else "-"
     finish(args, data, f"断点已设置 {args.file}:{args.line} @{addr_s}")
@@ -417,10 +580,29 @@ def _bp_add(c: ApiClient, args):
 
 
 def _bp_list(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.get(f"/api/esp/{uid}/debug/bp")
+        bps = data.get("breakpoints", [])
+        if args.json_ or args.quiet:
+            finish(args, data, "")
+            return 0
+        if not bps:
+            print("当前没有断点")
+            return 0
+        rows = [[_addr(b.get("address")), f"0x{int(b.get('length', 0)):x}",
+                 "硬件" if b.get("hardware") else "软件"] for b in bps]
+        print(f"共 {len(bps)} 个断点")
+        print(render_table(["地址", "长度", "类型"], rows))
+        return 0
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/breakpoints")
+    data = cl.get(f"/api/probes/{uid}/zone/breakpoints")
     bps = data.get("breakpoints", [])
     if args.json_ or args.quiet:
         finish(args, data, "")
@@ -437,36 +619,91 @@ def _bp_list(c: ApiClient, args):
 
 
 def _bp_del(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        if not getattr(args, "address", None):
+            print("错误: ESP 断点需要 --address（源码行断点未实现）", file=sys.stderr)
+            return 2
+        try:
+            addr = parse_int(args.address)
+        except ValueError as exc:
+            print(f"错误: --address: {exc}", file=sys.stderr)
+            return 2
+        if addr is None:
+            return 2
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.delete(f"/api/esp/{uid}/debug/bp?address={addr}")
+        finish(args, data, f"断点已删除 @{_addr(addr)}")
+        return 0
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
-    addr = _locate_bp(c, uid, args)
+    addr = _locate_bp(cl, uid, args)
     if addr is None:
         return 1
-    data = c.delete(f"/api/probes/{uid}/zone/debug/breakpoint?address={addr}")
+    data = cl.delete(f"/api/probes/{uid}/zone/debug/breakpoint?address={addr}")
     finish(args, data, f"断点已删除 @{_addr(addr)}")
     return 0
 
 
 def _bp_toggle(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
-        return 1
-    addr = _locate_bp(c, uid, args)
-    if addr is None:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
     enable = args.debug_bp_sub == "enable"
-    data = c.patch(f"/api/probes/{uid}/zone/debug/breakpoint",
+    if choice["backend"] == "esp":
+        if getattr(args, "address", None):
+            try:
+                addr = parse_int(args.address)
+            except ValueError as exc:
+                print(f"错误: --address: {exc}", file=sys.stderr)
+                return 2
+            if addr is None:
+                return 2
+            payload = {"address": addr, "enabled": enable}
+            where = f" @{_addr(addr)}"
+        elif getattr(args, "file", None) and getattr(args, "line", None) is not None:
+            payload = {"file": args.file, "line": args.line, "enabled": enable}
+            where = f" {args.file}:{args.line}"
+        else:
+            print("错误: ESP bp enable/disable 需要 --address 或 --file + --line", file=sys.stderr)
+            return 2
+        data = clients["esp"].patch(f"/api/esp/{choice['uid']}/debug/bp", payload)
+        result_addr = data.get("address")
+        if where.startswith(" ") and isinstance(result_addr, int):
+            where += f" @{_addr(result_addr)}"
+        finish(args, data, f"断点已{'启用' if enable else '停用'}{where}")
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
+    if not uid:
+        return 1
+    addr = _locate_bp(cl, uid, args)
+    if addr is None:
+        return 1
+    data = cl.patch(f"/api/probes/{uid}/zone/debug/breakpoint",
                    {"address": addr, "enabled": enable})
     finish(args, data, f"断点已{'启用' if enable else '停用'} @{_addr(addr)}")
     return 0
 
 
 def _bp_clear(c: ApiClient, args):
-    uid = require_uid(c, args)
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.delete(f"/api/esp/{uid}/debug/bp")
+        finish(args, data, "已清除全部 ESP 断点")
+        return 0 if data.get("success", True) else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
     if not uid:
         return 1
-    data = c.delete(f"/api/probes/{uid}/zone/debug/breakpoints")
+    data = cl.delete(f"/api/probes/{uid}/zone/debug/breakpoints")
     finish(args, data, f"已清除 {data.get('cleared', 0)} 个断点")
     return 0
 
@@ -474,10 +711,18 @@ def _bp_clear(c: ApiClient, args):
 # ── 寄存器 / 内存 ──────────────────────────
 
 def _regs(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/registers/core")
+    if choice["backend"] == "esp":
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.get(f"/api/esp/{uid}/debug/regs")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/registers/core")
     failed = data.get("success") is False
     regs = data.get("registers", [])
     if args.filter:
@@ -516,14 +761,30 @@ def _regs(c: ApiClient, args):
 
 
 def _mem_read(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    addr = _resolve_addr(c, uid, args.addr)
-    if addr is None:
-        return 1
-    data = c.post(f"/api/probes/{uid}/zone/memory/read",
-                  {"address": addr, "length": args.size, "block": bool(args.block)})
+    if choice["backend"] == "esp":
+        try:
+            addr = parse_int(args.addr)
+        except ValueError as exc:
+            print(f"错误: ESP 暂不支持符号表达式地址，请用 0x 地址: {exc}", file=sys.stderr)
+            return 1
+        if addr is None:
+            return 1
+        cl, uid = clients["esp"], choice["uid"]
+        data = cl.get(
+            f"/api/esp/{uid}/debug/mem?address={addr}&size={args.size}&width=8")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        addr = _resolve_addr(cl, uid, args.addr)
+        if addr is None:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/memory/read",
+                       {"address": addr, "length": args.size, "block": bool(args.block)})
     # 后端单次最多回 1024 字节；以前超了会静默截断，调用方按请求长度解析就错位了
     returned = len((data.get("data_hex") or "")) // 2
     if (not data.get("skipped")) and returned and (returned < args.size):
@@ -557,6 +818,31 @@ def _mem_read(c: ApiClient, args):
     return 0
 
 
+def _mem_write(c: ApiClient, args):
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] != "esp":
+        print("错误: `omni debug mem write` 当前仅支持 ESP USB-JTAG；"
+              "ARM 通道请用 `omni debug watch set`", file=sys.stderr)
+        return 2
+    try:
+        addr = parse_int(args.addr)
+        values = [parse_int(v) for v in args.data]
+    except ValueError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    if addr is None or any(v is None for v in values):
+        return 2
+    cl, uid = clients["esp"], choice["uid"]
+    data = cl.post(
+        f"/api/esp/{uid}/debug/mem",
+        {"address": addr, "width": args.width, "data": values})
+    finish(args, data,
+           f"写入成功: {data.get('written', len(values))} 个字 @0x{addr:08X} ({args.width} 位)")
+    return 0 if data.get("success", True) else 1
+
+
 def _mem_resolve(c: ApiClient, args):
     uid = require_uid(c, args)
     if not uid:
@@ -582,10 +868,18 @@ _FRAME_TYPES = {
 
 
 def _stack(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/stack")
+    if choice["backend"] == "esp":
+        flag = "true" if getattr(args, "locals", False) else "false"
+        data = clients["esp"].get(f"/api/esp/{choice['uid']}/debug/stack?locals={flag}")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/stack")
     frames = data.get("frames") or []
     if args.json_ or args.quiet:
         finish(args, data, "")
@@ -614,10 +908,17 @@ def _stack(c: ApiClient, args):
 
 
 def _locals(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/locals")
+    if choice["backend"] == "esp":
+        data = clients["esp"].post(f"/api/esp/{choice['uid']}/debug/locals")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/locals")
     if args.json_ or args.quiet:
         finish(args, data, "")
         return 0
@@ -643,14 +944,30 @@ def _locals(c: ApiClient, args):
 # ── 反汇编 ────────────────────────────────
 
 def _disasm(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    addr = _resolve_addr(c, uid, args.addr)
-    if addr is None:
-        return 1
-    data = c.post(f"/api/probes/{uid}/zone/disasm",
-                  {"address": addr, "length": args.length, "max_instructions": args.count})
+    if choice["backend"] == "esp":
+        try:
+            addr = parse_int(args.addr)
+        except ValueError as exc:
+            print(f"错误: ESP disasm 需要 0x 地址（符号表达式未接入 GDB）：{exc}", file=sys.stderr)
+            return 1
+        if addr is None:
+            return 1
+        data = clients["esp"].post(
+            f"/api/esp/{choice['uid']}/debug/disasm",
+            {"address": addr, "length": args.length, "max_instructions": args.count})
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        addr = _resolve_addr(cl, uid, args.addr)
+        if addr is None:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/disasm",
+                       {"address": addr, "length": args.length, "max_instructions": args.count})
     if args.json_ or args.quiet:
         finish(args, data, "")
         return 0
@@ -674,12 +991,19 @@ def _disasm(c: ApiClient, args):
 # ── 函数 / 调用图 ─────────────────────────
 
 def _functions(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
     q = (f"filter={urllib.parse.quote(args.filter or '')}"
          f"&offset={args.offset}&limit={args.limit}")
-    data = c.get(f"/api/probes/{uid}/zone/functions?{q}")
+    if choice["backend"] == "esp":
+        data = clients["esp"].get(f"/api/esp/{choice['uid']}/debug/functions?{q}")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/functions?{q}")
     funcs = data.get("functions") or []
     if args.json_ or args.quiet:
         finish(args, data, "")
@@ -695,13 +1019,28 @@ def _functions(c: ApiClient, args):
 
 
 def _callgraph(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    addr = _resolve_addr(c, uid, args.addr)
-    if addr is None:
-        return 1
-    data = c.get(f"/api/probes/{uid}/zone/callgraph?address={addr}")
+    if choice["backend"] == "esp":
+        try:
+            addr = parse_int(args.addr)
+        except ValueError as exc:
+            print(f"错误: ESP callgraph 需要 0x 地址：{exc}", file=sys.stderr)
+            return 1
+        if addr is None:
+            return 1
+        data = clients["esp"].get(
+            f"/api/esp/{choice['uid']}/debug/callgraph?address={addr}")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        addr = _resolve_addr(cl, uid, args.addr)
+        if addr is None:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/callgraph?address={addr}")
     if args.json_ or args.quiet:
         finish(args, data, "")
         return 0
@@ -741,10 +1080,17 @@ def _mem_usage(c: ApiClient, args):
 # ── 悬停 / Watch ──────────────────────────
 
 def _hover(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/hover", {"name": args.name})
+    if choice["backend"] == "esp":
+        data = clients["esp"].post(f"/api/esp/{choice['uid']}/debug/hover", {"name": args.name})
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/hover", {"name": args.name})
     if args.json_ or args.quiet:
         finish(args, data, "")
         return 0
@@ -757,10 +1103,18 @@ def _hover(c: ApiClient, args):
 
 
 def _watch_eval(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/watch/eval", {"name": args.expr})
+    if choice["backend"] == "esp":
+        data = clients["esp"].post(f"/api/esp/{choice['uid']}/debug/watch/eval",
+                                   {"name": args.expr})
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.post(f"/api/probes/{uid}/zone/watch/eval", {"name": args.expr})
     info = data.get("info")
     # info 为 null 或 available=false 时不能当成功：后端重启会丢 ELF 会话，
     # 目标运行中则读不到值，脚本只查 success 会静默拿到空结果。
@@ -785,19 +1139,44 @@ def _watch_eval(c: ApiClient, args):
 
 
 def _watch_set(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
     try:
         value = parse_int(args.value)
     except ValueError as e:
         print(f"错误: {e}")
         return 1
+    if choice["backend"] == "esp":
+        if args.register:
+            print("错误: ESP watch set 暂不支持写寄存器；请用调试器寄存器 API 或 GDB", file=sys.stderr)
+            return 2
+        if args.address is None:
+            print("错误: 请提供 --address（写内存）或 --register（写寄存器）。")
+            return 1
+        try:
+            address = parse_int(args.address)
+        except ValueError as exc:
+            print(f"错误: --address: {exc}", file=sys.stderr)
+            return 1
+        if address is None:
+            return 1
+        size = max(1, min(8, int(args.size)))
+        raw = (int(value) & ((1 << (size * 8)) - 1)).to_bytes(size, "little")
+        data = clients["esp"].post(f"/api/esp/{choice['uid']}/debug/mem",
+                                   {"address": address, "width": 8, "data": list(raw)})
+        data = {**data, "value": value, "success": data.get("success", True)}
+        finish(args, data, f"已写入 内存 {_addr(address)} = {_hexv(value)}")
+        return 0 if data.get("success") else 1
+    cl = clients.get("link") or c
+    uid = require_uid(cl, args)
+    if not uid:
+        return 1
     if args.register:
         payload = {"target": "register", "name": args.register, "value": value}
         what = f"寄存器 {args.register}"
     elif args.address is not None:
-        address = _resolve_addr(c, uid, args.address)
+        address = _resolve_addr(cl, uid, args.address)
         if address is None:
             return 1
         payload = {"target": "address", "address": address, "size": args.size, "value": value}
@@ -805,7 +1184,7 @@ def _watch_set(c: ApiClient, args):
     else:
         print("错误: 请提供 --address（写内存）或 --register（写寄存器）。")
         return 1
-    data = c.post(f"/api/probes/{uid}/zone/watch/set", payload)
+    data = cl.post(f"/api/probes/{uid}/zone/watch/set", payload)
     finish(args, data, f"已写入 {what} = {_hexv(data.get('value'))}")
     return 0 if data.get("success") else 1
 
@@ -928,10 +1307,39 @@ def _periph_systick(c: ApiClient, args):
 # ── 源码内容 / 搜索 / 符号 ────────────────
 
 def _src_content(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/source/content?file={urllib.parse.quote(args.file)}")
+    if choice["backend"] == "esp":
+        uid = choice["uid"]
+        data = {"success": False, "error": f"文件不存在: {args.file}"}
+        try:
+            files_data = clients["esp"].get(f"/api/esp/{uid}/debug/source/files")
+            files = [f.get("path", "") for f in files_data.get("files", [])]
+            wanted = args.file.replace("\\", "/")
+            candidate = args.file if os.path.isfile(args.file) else ""
+            if not candidate:
+                for path in files:
+                    if not path or not os.path.isfile(path):
+                        continue
+                    norm = path.replace("\\", "/")
+                    if norm.endswith("/" + wanted.lstrip("/")) or norm == wanted or os.path.basename(norm) == os.path.basename(wanted):
+                        candidate = path
+                        break
+                if not candidate and len(files) == 1 and os.path.isfile(files[0]):
+                    candidate = files[0]
+            if candidate and os.path.isfile(candidate):
+                with open(candidate, "r", encoding="utf-8", errors="replace") as handle:
+                    lines = handle.read().splitlines()
+                data = {"success": True, "file": candidate, "lines": lines}
+        except Exception as exc:  # noqa: BLE001
+            data = {"success": False, "error": str(exc)}
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/source/content?file={urllib.parse.quote(args.file)}")
     if args.json_ or args.quiet:
         finish(args, data, "")
         return 0 if data.get("success") else 1
@@ -948,11 +1356,40 @@ def _src_content(c: ApiClient, args):
 
 
 def _src_search(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/source/search"
-                 f"?query={urllib.parse.quote(args.query)}&limit={args.limit}")
+    if choice["backend"] == "esp":
+        uid = choice["uid"]
+        files_data = clients["esp"].get(f"/api/esp/{uid}/debug/source/files")
+        results = []
+        limit = max(1, int(getattr(args, "limit", 200) or 200))
+        truncated = False
+        needle = args.query.lower()
+        for entry in files_data.get("files", []):
+            path = entry.get("path", "")
+            if not path or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    for lineno, text in enumerate(handle.read().splitlines(), 1):
+                        if needle in text.lower():
+                            if len(results) >= limit:
+                                truncated = True
+                                break
+                            results.append({"file": path, "line": lineno, "text": text})
+            except OSError:
+                continue
+            if truncated:
+                break
+        data = {"success": True, "results": results, "truncated": truncated}
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/source/search"
+                      f"?query={urllib.parse.quote(args.query)}&limit={args.limit}")
     results = data.get("results") or []
     if args.json_ or args.quiet:
         finish(args, data, "")
@@ -968,10 +1405,18 @@ def _src_search(c: ApiClient, args):
 
 
 def _src_symbol(c: ApiClient, args):
-    uid = require_uid(c, args)
-    if not uid:
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
         return 1
-    data = c.get(f"/api/probes/{uid}/zone/source/symbol?name={urllib.parse.quote(args.name)}")
+    if choice["backend"] == "esp":
+        data = clients["esp"].get(
+            f"/api/esp/{choice['uid']}/debug/source/symbol?name={urllib.parse.quote(args.name)}")
+    else:
+        cl = clients.get("link") or c
+        uid = require_uid(cl, args)
+        if not uid:
+            return 1
+        data = cl.get(f"/api/probes/{uid}/zone/source/symbol?name={urllib.parse.quote(args.name)}")
     sym = data.get("symbol")
     if not sym:
         finish(args, data, f"未找到符号 {args.name!r}")
@@ -1044,7 +1489,26 @@ def _session_del(c: ApiClient, args):
 # ── 辅助 ──────────────────────────────────
 
 def _uid(p):
-    p.add_argument("--uid", help="探针唯一 ID（默认取第一个探针）")
+    p.add_argument("--uid", help="设备/通道唯一 ID（ARM 探针 UID 或 ESP 通道 UID；默认取唯一已连接设备）")
+
+
+def _esp_port(p):
+    p.add_argument("--port", metavar="COM",
+                   help="ESP 通道串口（如 COM15；ARM 探针没有 port 语义）")
+
+
+def _select_debug_target(c: ApiClient, args):
+    """Return (choice, clients); link-only direct calls keep legacy c."""
+    clients = getattr(args, "_clients", None)
+    if not clients:
+        return {"backend": "link", "uid": None, "channel": None}, {"link": c}
+    try:
+        choice = channel_discovery.select_channel(
+            clients, uid=getattr(args, "uid", None), port=getattr(args, "port", None))
+    except channel_discovery.SelectionError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return None, clients
+    return choice, clients
 
 
 def _bp_locator(p):

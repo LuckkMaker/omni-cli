@@ -35,10 +35,13 @@ COMMAND_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
     ("Backend", ("backend",)),
     ("Debug & Flash",
      ("probe", "target", "flash", "debug", "commander", "monitor",
-      "rtt", "rtos", "device", "pack", "file", "system", "tool", "esp")),
+      "rtt", "rtos", "device", "pack", "file", "system", "tool")),
     ("Project Build", ("boards", "build", "modules", "toolchain")),
     ("Serial / Network / USB", ("serial", "net", "usb")),
 ]
+
+# Deprecated compatibility aliases kept parseable but hidden from help.
+HIDDEN_COMMANDS = frozenset({"esp"})
 
 
 class _GroupHeading:
@@ -56,6 +59,7 @@ def _grouped_commands(choices) -> list:
     返回「标题占位 + 组内命令」的扁平序列；未归类的命令落到 ``Other`` 兜底。
     """
 
+    choices = [c for c in choices if c.dest not in HIDDEN_COMMANDS]
     known = {c.dest for c in choices}
     out = []
     for title, names in COMMAND_CATEGORIES:
@@ -294,6 +298,11 @@ def main(argv=None) -> int:
     # commander exec 用 argparse.REMAINDER 收集命令参数，尾部全局选项会被吞成命令参数；
     # 解析前把已知全局选项前移，这样 `omni commander exec "read32 ..." --timeout 15` 生效。
     args = parser.parse_args(commander.normalize_argv(raw_argv))
+    if getattr(args, "command", None) == "esp":
+        print(
+            "提示: `omni esp` 已弃用（兼容别名）；请改用 `omni probe list` / `omni flash ...` 统一命令。",
+            file=sys.stderr,
+        )
     if not getattr(args, "func", None):
         parser.print_help()
         return 2

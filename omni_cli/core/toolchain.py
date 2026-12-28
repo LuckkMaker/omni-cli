@@ -297,6 +297,9 @@ def _esptool_candidates() -> list[str]:
         for pattern in (
             os.path.join(root, "python_env", "*", "Scripts", "esptool.exe"),
             os.path.join(root, "python_env", "*", "bin", "esptool"),
+            # ESP-IDF 6.x EIM layout: tools/python/<idf-version>/venv/...
+            os.path.join(root, "tools", "python", "*", "venv", "Scripts", "esptool.exe"),
+            os.path.join(root, "tools", "python", "*", "venv", "bin", "esptool"),
         ):
             found.extend(glob.glob(pattern))
     paths = {os.path.abspath(path) for path in found if os.path.isfile(path)}

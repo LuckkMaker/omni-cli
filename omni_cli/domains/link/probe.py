@@ -1,12 +1,14 @@
 """探针命令：list / connect / disconnect / status / target。"""
 
 import os
+import sys
 import urllib.parse
 
 from ...core.client import ApiClient, ApiError
+from ...core import channels as channel_discovery
 from ...core.formatting import render_table
 from ...core.options import common_parser
-from ...core.runtime import finish, run_command
+from ...core.runtime import finish, run_command, run_unified_command
 from ...core.util import parse_frequency, resolve_pack_paths
 
 
@@ -28,7 +30,7 @@ def add_parser(sub):
                    help="强制重新枚举（默认读 1~2s 监控快照；刚 connect 后以 probe status 为准）")
     s.add_argument("--no-sectors", action="store_true",
                    help="省略 target.sectors 全量表（256 KB Flash 会输出 256 项、几十 KB）")
-    s.set_defaults(func=run_command(_list))
+    s.set_defaults(func=run_unified_command(_list, services=("link", "esp")))
 
     s = ps.add_parser("connect", parents=[common_parser()], help="连接指定探针（--target 必填）")
     s.add_argument("uid", help="探针唯一 ID（用 `omni probe list` 查看）")
@@ -85,6 +87,27 @@ def _strip_sectors(data):
 
 
 def _list(c: ApiClient, args):
+    clients = getattr(args, "_clients", None)
+    if clients:
+        data, errors = channel_discovery.merged_probes(
+            clients, refresh=getattr(args, "refresh", False))
+        for service, message in errors:
+            print(f"警告: 服务 {service} 通道枚举失败: {message}", file=sys.stderr)
+        if getattr(args, "no_sectors", False):
+            _strip_sectors(data)
+        probes = data.get("probes", [])
+        if args.json_:
+            finish(args, data, "")
+            return 0
+        if not probes:
+            print("未发现已连接的探针或 ESP 通道")
+            return 0
+        print(render_table(
+            ["UID", "厂商", "产品", "串号", "连接状态"],
+            [[p.get("uid", ""), p.get("vendor", ""), p.get("product", ""),
+              p.get("serial", ""), p.get("state", "")] for p in probes],
+        ))
+        return 0
     # 默认读监控快照（避免每次请求都做 USB 枚举）；--refresh 强制实时枚举
     path = "/api/probes?refresh=true" if getattr(args, "refresh", False) else "/api/probes"
     data = c.get(path)

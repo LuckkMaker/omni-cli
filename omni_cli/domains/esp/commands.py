@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 
 from ...core.client import ApiClient
@@ -135,7 +136,9 @@ def _report_result(args, label: str, data: dict, bytes_key: str = "bytes_written
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("esp", help="ESP32-S3 USB Serial/JTAG 通道与 esptool 烧录")
+    # Deprecated compatibility alias; the public surface is the unified
+    # probe/flash commands, so keep this group hidden from help.
+    p = sub.add_parser("esp", help=argparse.SUPPRESS)
     ps = p.add_subparsers(dest="esp_sub", metavar="<sub>")
 
     s = ps.add_parser("list", parents=[common_parser()], help="列出 ESP USB Serial/JTAG 通道")

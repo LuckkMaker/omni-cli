@@ -110,6 +110,34 @@ def test_xtensa_toolchain() -> None:
         toolchain._PREPARED = saved_prepared
 
 
+def test_esptool_eim_layout() -> None:
+    """ESP-IDF 6.x EIM python env: tools/python/<idf-version>/venv/Scripts/esptool.exe."""
+
+    saved = dict(os.environ)
+    saved_prepared = toolchain._PREPARED
+    suffix = ".exe" if os.name == "nt" else ""
+    scripts = "Scripts" if os.name == "nt" else "bin"
+    try:
+        with tempfile.TemporaryDirectory(prefix="omni-idf-eim-") as tmp:
+            root = Path(tmp)
+            esptool = root / "tools" / "python" / "v6.1.1" / "venv" / scripts / f"esptool{suffix}"
+            _fake_exe(esptool)
+            os.environ["IDF_TOOLS_PATH"] = tmp
+            os.environ.pop("OMNI_ESPTOOL", None)
+            toolchain._PREPARED = False
+            found = toolchain.resolve_tool("esptool")
+            check("esptool.eim.layout",
+                  os.path.normcase(found or "") == os.path.normcase(str(esptool)),
+                  str(found))
+            data = toolchain.describe()
+            check("esptool.eim.describe", data["tools"]["esptool"]["source"] == "idf",
+                  str(data["tools"].get("esptool")))
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+        toolchain._PREPARED = saved_prepared
+
+
 def main() -> int:
     saved = dict(os.environ)
     saved_prepared = toolchain._PREPARED
@@ -173,6 +201,7 @@ def main() -> int:
         toolchain._PREPARED = saved_prepared
 
     test_xtensa_toolchain()
+    test_esptool_eim_layout()
 
     if failures:
         print(f"{len(failures)} toolchain test(s) failed: {', '.join(failures)}")

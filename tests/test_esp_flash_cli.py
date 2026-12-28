@@ -89,18 +89,17 @@ class EspCliTest(unittest.TestCase):
         args = parse(["esp", "reset", "--no-run"])
         self.assertTrue(args.no_run)
 
-    def test_old_omni_flash_esp_syntax_is_rejected(self):
+    def test_unified_flash_accepts_esp_options(self):
         parser = build_parser()
-        for argv in (
-            ["flash", "program", "--port", "COM23", str(self.file)],
-            ["flash", "program", "--chip", "esp32s3", str(self.file)],
-            ["flash", "verify", "--flash-offset", "0x0", str(self.file)],
-            ["flash", "reset", "--port", "COM23"],
+        for argv, check in (
+            (["flash", "program", "--port", "COM23", str(self.file)], lambda a: a.port == "COM23"),
+            (["flash", "program", "--chip", "esp32s3", str(self.file)], lambda a: a.chip == "esp32s3"),
+            (["flash", "verify", "--flash-offset", "0x0", str(self.file)], lambda a: a.offset == "0x0"),
+            (["flash", "reset", "--port", "COM23"], lambda a: a.port == "COM23"),
         ):
-            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit) as ctx:
-                    parser.parse_args(argv)
-                self.assertEqual(ctx.exception.code, 2)
+            with self.subTest(argv=argv):
+                args = parser.parse_args(argv)
+                self.assertTrue(check(args))
 
     def test_program_routes_to_esp_service_with_payload(self):
         client = StubClient(post_result={"success": True, "bytes_written": 32, "duration_ms": 12})

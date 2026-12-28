@@ -146,6 +146,96 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
     return None, None, hung
 
 
+def _guess_managed_service(args, services) -> str:
+    """Pick the service for ``--managed`` when a unified command wraps both."""
+    if "esp" in services:
+        for key in ("port", "chip", "offset", "flash_mode", "flash_freq", "flash_size"):
+            if getattr(args, key, None) not in (None, "", False):
+                return "esp"
+        uid = getattr(args, "uid", None)
+        if uid and str(uid).lower().startswith("esp-"):
+            return "esp"
+    return services[0]
+
+
+def run_unified_command(handler, services=("link", "esp")):
+    """Run a command that can target channels from more than one service.
+
+    The handler still receives ``(primary_client, args)`` for backwards
+    compatibility; all reachable service clients are attached as
+    ``args._clients`` and handlers use ``core.channels`` to select a target.
+    """
+
+    def _run(args):
+        explicit = getattr(args, "service", None)
+        if explicit and explicit not in services:
+            print(
+                f"错误: 该命令支持服务 {' / '.join(services)}，不支持 {explicit}",
+                file=sys.stderr,
+            )
+            return 2
+        if (getattr(args, "managed", False) and getattr(args, "command", None) == "debug"
+                and "esp" in services
+                and (explicit or _guess_managed_service(args, services)) == "esp"):
+            return ctx_error(
+                "ESP 调试命令不支持 --managed：临时托管后端会在命令结束时被强制终止，"
+                "丢失 OpenOCD 会话/断点/ELF 状态，并可能使目标停在不可控状态。\n"
+                "  请先执行 `omni backend start esp`，再执行 `omni debug ... --uid esp-...`（或 --port COMx）。"
+            )
+        cleanups = []
+        clients = {}
+        try:
+            if getattr(args, "managed", False):
+                svc = explicit or _guess_managed_service(args, services)
+                c, cleanup, hung = _resolve(args, svc)
+                if c is None:
+                    if hung:
+                        ports = ", ".join(str(p) for p in hung)
+                        return ctx_error(
+                            f"后端（服务={svc}）在端口 {ports} 上有监听但 HTTP 无响应"
+                            "（进程可能已僵死，或正被挂起的硬件操作阻塞）。")
+                    return ctx_error(
+                        f"未找到正在运行的后端（服务={svc}）。请先执行 `omni backend start {svc}`，"
+                        "或加 --managed 由本命令临时拉起。")
+                clients[svc] = c
+                if cleanup:
+                    cleanups.append(cleanup)
+            else:
+                targets = [explicit] if explicit else list(services)
+                hung_details = []
+                for svc in targets:
+                    c, cleanup, hung = _resolve(args, svc)
+                    if c is not None:
+                        clients[svc] = c
+                        if cleanup:
+                            cleanups.append(cleanup)
+                    elif hung:
+                        hung_details.append((svc, hung))
+                if not clients:
+                    if hung_details:
+                        text = "；".join(
+                            f"服务={svc} 端口 {', '.join(str(p) for p in ports)} 有监听但 HTTP 无响应"
+                            for svc, ports in hung_details)
+                        return ctx_error(
+                            f"{text}（后端可能已僵死）。请执行 `omni backend stop <服务>` 后重启。")
+                    joined = " / ".join(targets)
+                    return ctx_error(
+                        f"未找到正在运行的后端（服务={joined}）。请先执行 "
+                        "`omni backend start link`（ARM 探针）或 `omni backend start esp`（ESP），"
+                        "或加 --managed 由本命令临时拉起。")
+            args._clients = clients
+            primary = clients.get("link") or next(iter(clients.values()))
+            return handler(primary, args) or 0
+        finally:
+            for cleanup in cleanups:
+                try:
+                    cleanup()
+                except Exception:  # noqa: BLE001 - cleanup must not mask result
+                    pass
+
+    return _run
+
+
 def run_local(handler):
     """包装本地命令：不解析后端连接，仅统一异常与退出码。
 
