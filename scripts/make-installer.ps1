@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     用 NSIS 把 dist/omni.exe 打成 Windows 安装包（按用户安装，无需管理员）。
 
@@ -6,6 +6,8 @@
     产物：dist\OMNI-CLI-<version>-x64-setup.exe
     安装位置：%LOCALAPPDATA%\Programs\OMNI CLI\bin（与 scripts/cli-install/install.ps1 一致）
     安装时把该目录加入用户 PATH；卸载时移除，并出现在「应用和功能」里。
+    默认会把 dist\release\bundles 中当前版本的 link / esp / bus / motor backend
+    作为可选组件嵌入安装器（-NoBackends 可关闭，-BackendManifest 可指定 bundle 清单）。
 
     makensis 查找顺序：-NsisPath → PATH → electron-builder 缓存（nsis-*）→ Program Files\NSIS。
 
@@ -31,7 +33,10 @@ param(
     [string]$Version = "",
     [string]$ExePath = "",
     [string]$OutputDir = "",
+    [string]$OutputName = "",
     [string]$NsisPath = "",
+    [string]$BackendManifest = "",
+    [switch]$NoBackends,
     [switch]$Plan,
     [string]$SignTool = "",
     [string]$PfxPath = "",
@@ -65,8 +70,63 @@ if (-not (Test-Path -LiteralPath $exe)) {
 $exe = (Resolve-Path -LiteralPath $exe).Path
 $exeDir = Split-Path -Parent $exe
 
+$backendDir = Join-Path $DistDir "bundles"
+$bundles = @()
+if (-not $NoBackends) {
+    $services = @("link", "esp", "bus", "motor")
+    $byService = @{}
+    $manifestPath = if ($BackendManifest) { $BackendManifest } else { Join-Path $DistDir "omni-artifacts.json" }
+    if (Test-Path -LiteralPath $manifestPath) {
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($entry in @($manifest.bundles)) {
+            if (-not $entry -or -not $entry.service -or -not $entry.file) { continue }
+            $svc = ([string]$entry.service).ToLowerInvariant()
+            if ($svc -notin $services) { continue }
+            $bundlePath = Join-Path $backendDir ([string]$entry.file)
+            if (-not (Test-Path -LiteralPath $bundlePath)) {
+                if ($BackendManifest) { throw "安装器所需的 backend bundle 不存在：$bundlePath" }
+                Write-Host "[installer] 警告：缺少 $bundlePath，跳过该 backend 组件" -ForegroundColor Yellow
+                continue
+            }
+            $actual = (Get-FileHash -LiteralPath $bundlePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($entry.sha256 -and $actual -ne ([string]$entry.sha256).ToLowerInvariant()) {
+                throw "backend bundle SHA-256 不匹配：$bundlePath"
+            }
+            $candidate = [pscustomobject]@{
+                service = $svc
+                version = [string]$entry.version
+                file = [string]$entry.file
+            }
+            if (-not $byService.ContainsKey($svc) -or [version]$candidate.version -gt [version]$byService[$svc].version) {
+                $byService[$svc] = $candidate
+            }
+        }
+    }
+    # 独立运行 make-installer 且没有清单时，从 bundles 目录自动选每个服务的最新版本。
+    if ($byService.Count -eq 0 -and (Test-Path -LiteralPath $backendDir)) {
+        foreach ($svc in $services) {
+            $pattern = "omni-$svc-backend-*-win-x64.zip"
+            $candidates = @(Get-ChildItem -LiteralPath $backendDir -Filter $pattern -File -ErrorAction SilentlyContinue)
+            $picked = $candidates | ForEach-Object {
+                $version = $_.Name -replace "^omni-$svc-backend-", "" -replace "-win-x64\.zip$", ""
+                if ($version -notmatch '^\d+(\.\d+)*$') { return }
+                [pscustomobject]@{ service = $svc; version = $version; file = $_.Name }
+            } | Sort-Object { [version]$_.version } -Descending | Select-Object -First 1
+            if ($picked) { $byService[$svc] = $picked }
+        }
+        if ($byService.Count -eq 0) {
+            Write-Host "[installer] 未找到 backend bundle；生成仅 CLI 安装器（可用 omni backend install 后装）" -ForegroundColor Yellow
+        }
+    }
+    $bundles = @($services | Where-Object { $byService.ContainsKey($_) } | ForEach-Object { $byService[$_] })
+}
+
 New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
-$outFile = Join-Path $DistDir "OMNI-CLI-$Version-x64-setup.exe"
+$outFile = if ($OutputName) {
+    Join-Path $DistDir $OutputName
+} else {
+    Join-Path $DistDir "OMNI-CLI-$Version-x64-setup.exe"
+}
 
 function Find-Makensis {
     if ($NsisPath) {
@@ -100,11 +160,20 @@ $nsiArgs = @(
     "/DVERSION=$Version",
     "/DOUTFILE=$outFile",
     "/DBUILD_DIR=$exeDir",
-    "/DSCRIPT_DIR=$ScriptDir",
-    $NsiFile
+    "/DSCRIPT_DIR=$ScriptDir"
 )
+if ($bundles.Count -gt 0) {
+    $nsiArgs += "/DHAS_BACKENDS"
+    $nsiArgs += "/DBACKEND_DIR=$backendDir"
+    foreach ($bundle in $bundles) {
+        $upper = $bundle.service.ToUpperInvariant()
+        $nsiArgs += "/DBACKEND_${upper}_FILE=$($bundle.file)"
+        $nsiArgs += "/DBACKEND_${upper}_VERSION=$($bundle.version)"
+    }
+}
 if (Test-Path -LiteralPath $Readme) { $nsiArgs += "/DREADME_FILE=$Readme" }
 if (Test-Path -LiteralPath $License) { $nsiArgs += "/DLICENSE_FILE=$License" }
+$nsiArgs += $NsiFile
 
 if ($Plan) {
     Write-Host "[plan] `"$makensis`" $($nsiArgs -join ' ')" -ForegroundColor Yellow

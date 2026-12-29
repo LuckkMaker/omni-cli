@@ -229,6 +229,13 @@ if ($buildInstaller) {
     Write-Host "--- 安装包：NSIS Setup.exe ---" -ForegroundColor Yellow
     & $InstallerScript @installerArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $coreArgs = $installerArgs.Clone()
+    $coreArgs["OutputName"] = "OMNI-CLI-$version-x64-core-setup.exe"
+    $coreArgs["NoBackends"] = $true
+    Write-Host "--- 安装包：NSIS 核心 Setup（供应用内嵌，无 backend）---" -ForegroundColor Yellow
+    & $InstallerScript @coreArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 # Keep the app-facing artifact manifest in sync with the CLI setup just built.
@@ -252,6 +259,7 @@ $artifacts = @()
 if ($buildRelease -or -not $SkipBuild) { $artifacts += Join-Path $exeDir $exeName }
 if ($buildRelease) { $artifacts += Join-Path $releaseDir "omni-cli-$version-win64.zip" }
 if ($buildInstaller) { $artifacts += Join-Path $setupDir "OMNI-CLI-$version-x64-setup.exe" }
+if ($buildInstaller) { $artifacts += Join-Path $setupDir "OMNI-CLI-$version-x64-core-setup.exe" }
 $artifacts += @(Get-ChildItem -LiteralPath $defaultDist -Filter "omni_cli-$version-*.whl" -File -ErrorAction SilentlyContinue |
                 ForEach-Object { $_.FullName })
 

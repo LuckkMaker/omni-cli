@@ -161,21 +161,9 @@ if (-not $SkipCli) {
     Write-Host "--- 构建 OMNI CLI exe ---" -ForegroundColor Yellow
     & (Join-Path $RepoRoot "scripts\build-exe.ps1") -Python $py -OutputDir $OutputDir
     if ($LASTEXITCODE -ne 0) { throw "OMNI CLI exe 构建失败" }
-    $installerArgs = @{
-        Version = $cliVersion
-        ExePath = (Join-Path $OutputDir "omni.exe")
-        OutputDir = $OutputDir
-    }
-    if ($NsisPath) { $installerArgs["NsisPath"] = $NsisPath }
-    Write-Host "--- 构建 OMNI CLI 安装器 ---" -ForegroundColor Yellow
-    & (Join-Path $RepoRoot "scripts\make-installer.ps1") @installerArgs
-    if ($LASTEXITCODE -ne 0) { throw "OMNI CLI 安装器构建失败" }
 }
 $cliSetupName = "OMNI-CLI-$cliVersion-x64-setup.exe"
 $cliSetupPath = Join-Path $OutputDir $cliSetupName
-if (-not (Test-Path -LiteralPath $cliSetupPath)) {
-    throw "缺少 CLI 安装器：$cliSetupPath；先构建或去掉 -SkipCli"
-}
 
 $existingByService = @{}
 $manifestPath = Join-Path $OutputDir "omni-artifacts.json"
@@ -269,6 +257,42 @@ if ($SkipBundles) {
     }
 }
 
+if (-not $SkipCli) {
+    # CLI 安装器内嵌四个 backend bundle（组件页可选安装）；用临时清单避免依赖尚未写出的最终 manifest。
+    $installerManifest = Join-Path $OutputDir ".cli-installer-bundles.json"
+    [ordered]@{ bundles = @($bundleResults) } | ConvertTo-Json -Depth 8 |
+        Set-Content -LiteralPath $installerManifest -Encoding UTF8
+    $installerArgs = @{
+        Version = $cliVersion
+        ExePath = (Join-Path $OutputDir "omni.exe")
+        OutputDir = $OutputDir
+        BackendManifest = $installerManifest
+    }
+    if ($NsisPath) { $installerArgs["NsisPath"] = $NsisPath }
+    try {
+        Write-Host "--- 构建 OMNI CLI 安装器（含 backend 组件）---" -ForegroundColor Yellow
+        & (Join-Path $RepoRoot "scripts\make-installer.ps1") @installerArgs
+        if ($LASTEXITCODE -ne 0) { throw "OMNI CLI 安装器构建失败" }
+        $coreSetupName = "OMNI-CLI-$cliVersion-x64-core-setup.exe"
+        $coreInstallerArgs = @{
+            Version = $cliVersion
+            ExePath = (Join-Path $OutputDir "omni.exe")
+            OutputDir = $OutputDir
+            OutputName = $coreSetupName
+            NoBackends = $true
+        }
+        if ($NsisPath) { $coreInstallerArgs["NsisPath"] = $NsisPath }
+        Write-Host "--- 构建 OMNI CLI 核心安装器（供应用安装器内嵌）---" -ForegroundColor Yellow
+        & (Join-Path $RepoRoot "scripts\make-installer.ps1") @coreInstallerArgs
+        if ($LASTEXITCODE -ne 0) { throw "OMNI CLI 核心安装器构建失败" }
+    } finally {
+        Remove-Item -LiteralPath $installerManifest -Force -ErrorAction SilentlyContinue
+    }
+}
+if (-not (Test-Path -LiteralPath $cliSetupPath)) {
+    throw "缺少 CLI 安装器：$cliSetupPath；先构建或去掉 -SkipCli"
+}
+
 $result = [ordered]@{
     schema = 1
     cliVersion = $cliVersion
@@ -276,6 +300,12 @@ $result = [ordered]@{
         file = $cliSetupName
         sha256 = Get-Sha256 $cliSetupPath
     }
+    cliCoreInstaller = $(if (Test-Path -LiteralPath (Join-Path $OutputDir "OMNI-CLI-$cliVersion-x64-core-setup.exe")) {
+        [ordered]@{
+            file = "OMNI-CLI-$cliVersion-x64-core-setup.exe"
+            sha256 = Get-Sha256 (Join-Path $OutputDir "OMNI-CLI-$cliVersion-x64-core-setup.exe")
+        }
+    } else { $null })
     bundles = @($bundleResults)
 }
 # Optional offline build-toolchain archive (produced separately by

@@ -8,7 +8,7 @@ store 布局::
     <store>/<service>/<version>/backend-manifest.ini
     <store>/<service>/<version>/<artifact>
 
-根目录默认是用户级数据目录，可用 ``OMNI_BUNDLE_HOME`` 覆盖（测试/便携部署）。
+根目录默认是用户级数据目录，可用 ``OMNI_BACKEND_HOME`` 覆盖（测试/便携部署）。
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import Optional
 from . import settings
 
 MANIFEST_FILENAME = "backend-manifest.ini"
-BUNDLE_HOME_ENV = "OMNI_BUNDLE_HOME"
+BUNDLE_HOME_ENV = "OMNI_BACKEND_HOME"
 MANIFEST_SECTION = "backend"
 MANIFEST_SCHEMA = "1"
 

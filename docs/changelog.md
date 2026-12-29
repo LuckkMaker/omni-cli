@@ -3,6 +3,21 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.73.0（2026-12-29）
+
+- **环境变量更名**：backend bundle store 覆盖变量由 `OMNI_BUNDLE_HOME` 更名为
+  `OMNI_BACKEND_HOME`（CLI、OMNI Link / Bus / Motor 统一；旧名不再读取，已有用户需同步改名）。
+- **CLI 安装器集成 backend**：Windows NSIS 安装器内嵌 link / esp / bus / motor 四个
+  backend bundle（约 230 MB），新增组件页勾选要安装的服务，并新增「Backend 安装位置」页：
+  默认 `%LOCALAPPDATA%\omni\bundles`，已有 `OMNI_BACKEND_HOME` 时预填；选定目录后写入用户级
+  `OMNI_BACKEND_HOME`，再调用 `omni backend install` 安装到共享 store。
+- 静默 `/S` 默认仍只安装 CLI（供桌面应用安装器嵌入）；`/S /WITH_BACKENDS` 才会静默安装全部
+  backend。`omni-offline-backend-*.zst`、`omni backend install <zip|zst>` 和 `omni backend resolve`
+  保持可用；toolchain 归档继续独立可选，不并入 CLI 安装包。
+- `scripts/build-artifacts.ps1` 调整为先构建/复用 bundle，再把 bundle 清单交给
+  `make-installer.ps1` 嵌入；`make-installer.ps1` 新增 `-BackendManifest`、`-NoBackends`。
+  同时产出供桌面应用内嵌的 `OMNI-CLI-<version>-x64-core-setup.exe`（仅 CLI，不含 backend）。
+
 ## 0.72.0（2026-12-29）
 
 - 移除已弃用的 `omni esp` 隐藏兼容命令域（`domains/esp`、`commands.esp` 旧别名、

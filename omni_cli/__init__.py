@@ -9,7 +9,7 @@
 同一模块对象的兼容别名，便于已安装脚本和测试过渡；新代码直接 import core/domains。
 """
 
-__version__ = "0.72.0"
+__version__ = "0.73.0"
 
 from .core import (  # noqa: E402
     autoinstall,

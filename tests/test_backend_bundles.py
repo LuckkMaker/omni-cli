@@ -64,7 +64,7 @@ def _run_cli(argv: list[str]) -> tuple[int, str]:
 class BackendBundleStoreTest(unittest.TestCase):
     def _env(self, home: Path) -> dict[str, str]:
         return {
-            "OMNI_BUNDLE_HOME": str(home),
+            "OMNI_BACKEND_HOME": str(home),
             "OMNI_BACKEND_EXE": "",
             "OMNI_BACKEND_DIR": "",
             "OMNI_BACKEND_SERVER": "",
@@ -295,7 +295,7 @@ class BackendCommandResolutionTest(unittest.TestCase):
             env = {
                 "OMNI_STATE_DIR": tmp,
                 "OMNI_DATA_DIR": "",
-                "OMNI_BUNDLE_HOME": str(Path(tmp) / "bundles"),
+                "OMNI_BACKEND_HOME": str(Path(tmp) / "bundles"),
             }
             with mock.patch.dict(os.environ, env):
                 os.environ.pop("OMNI_DATA_DIR", None)
@@ -317,7 +317,7 @@ class BackendCommandResolutionTest(unittest.TestCase):
             root = Path(tmp)
             home = root / "store"
             env = {
-                "OMNI_BUNDLE_HOME": str(home),
+                "OMNI_BACKEND_HOME": str(home),
                 "OMNI_BACKEND_EXE": "",
                 "OMNI_BACKEND_DIR": "",
                 "OMNI_BACKEND_SERVER": "",
@@ -348,7 +348,7 @@ class BackendCommandResolutionTest(unittest.TestCase):
             root = Path(tmp)
             home = root / "store"
             env = {
-                "OMNI_BUNDLE_HOME": str(home),
+                "OMNI_BACKEND_HOME": str(home),
                 "OMNI_BACKEND_EXE": "",
                 "OMNI_BACKEND_DIR": "",
                 "OMNI_BACKEND_SERVER": "",
