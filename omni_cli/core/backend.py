@@ -341,7 +341,10 @@ def _install_bundle(args):
         is_set = (source.lower().endswith((".zst", ".tar.zst", ".tar")) or
                   (os.path.isdir(source) and not os.path.isfile(os.path.join(source, backend_bundles.MANIFEST_FILENAME))))
         if is_set:
-            bundles = backend_bundles.install_bundle_set(source, force=args.force)
+            stream = sys.stderr if args.json_ else sys.stdout
+            bundles = backend_bundles.install_bundle_set(
+                source, force=args.force,
+                progress=lambda message: print(f"[backend] {message}", file=stream, flush=True))
             human = "\n".join(
                 f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
                 for b in bundles)

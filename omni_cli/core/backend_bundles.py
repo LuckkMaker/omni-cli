@@ -470,8 +470,15 @@ def scan_installed(
 
 
 def install_bundle_set(source: str | os.PathLike, *, force: bool = False,
-                       home: Optional[str] = None) -> list[BackendBundle]:
+                       home: Optional[str] = None, progress=None) -> list[BackendBundle]:
     """Install every backend zip listed in an offline-backend multi-bundle archive."""
+    def tell(message: str) -> None:
+        if progress:
+            try:
+                progress(message)
+            except Exception:  # noqa: BLE001
+                pass
+
     path = Path(source).expanduser().resolve()
     if not path.exists():
         raise BundleError(f"backend 离线包不存在：{path}")
@@ -483,11 +490,13 @@ def install_bundle_set(source: str | os.PathLike, *, force: bool = False,
                 raise BundleError("需要支持 zstd 的 tar 来解包 backend 离线包")
             temp = tempfile.TemporaryDirectory(prefix="omni-backend-set-")
             dest = Path(temp.name)
+            tell(f"解压 backend 离线包（约 {path.stat().st_size / 1024 / 1024:.0f} MB）…")
             proc = subprocess.run([tar, "-xf", str(path), "-C", str(dest)],
                                   capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", timeout=600)
             if proc.returncode != 0:
                 raise BundleError(f"解包 backend 离线包失败（exit={proc.returncode}）: {(proc.stderr or proc.stdout)[-400:]}")
+            tell("解压完成，正在安装后端 bundle…")
             root = dest
         elif path.is_dir():
             root = path
@@ -508,11 +517,12 @@ def install_bundle_set(source: str | os.PathLike, *, force: bool = False,
         if not entries:
             raise BundleError("backend 离线包没有 bundles 条目")
         installed = []
-        for entry in entries:
+        for index, entry in enumerate(entries, 1):
             rel = str(entry.get("file") or "")
             target = base / rel
             if not target.is_file():
                 raise BundleError(f"backend 离线包缺少 bundle：{rel}")
+            tell(f"安装 [{index}/{len(entries)}] {entry.get('service')}@{entry.get('version')}…")
             digest = hashlib.sha256()
             with open(target, "rb") as handle:
                 for chunk in iter(lambda: handle.read(1024 * 1024), b""):
