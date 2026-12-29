@@ -3,6 +3,20 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.71.0（2026-12-29）
+
+- 新增 **`omni debug stop [--run]`**（ESP USB-JTAG）：结束持久调试会话、优雅关闭 OpenOCD 并
+  释放目标租约，幂等；默认保持目标当前状态，`--run` 先恢复运行再关闭；保留后端 ELF 与断点表，
+  下次调试会话自动重下启用断点。
+- **ESP 调试健壮性**：`debug status`（以及 halt/run/reset 返回的状态）在目标 paused 时输出
+  `debugcause` / `debug_reason`；`debug run` 在 resume 后短暂窗口内再次 halts 且
+  `DEBUGCAUSE.DI` 置位时，自动复位恢复并返回 `recovered: true` / `recovery_reason` /
+  `recovery_action`；`debug reset --mode run` 改用 reset halt → 保留/补齐硬件断点 → resume，
+  避免复位后断点丢失。恢复后可能停在重下的正常断点上（`state: halted`）。
+- 配套后端 `esp ≥ 0.4.0` 提供新字段与自动恢复；旧 esp 后端字段缺失时按原行为降级
+  （`debug stop` 使用的 `DELETE /debug/session` 在 0.3.0 已存在）。ESP 调试仍不支持
+  `--managed`，需先启动常驻 esp 后端。
+
 ## 0.70.0（2026-12-28）
 
 - 新增 **CLI 管理的 backend bundle store**（`omni_cli.core.backend_bundles`）：

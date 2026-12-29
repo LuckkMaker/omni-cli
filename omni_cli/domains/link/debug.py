@@ -41,6 +41,13 @@ def add_parser(sub):
     _esp_port(s)
     s.set_defaults(func=run_unified_command(_run, services=("link", "esp")))
 
+    s = ps.add_parser("stop", parents=[common_parser()],
+                      help="结束调试会话并释放目标（目前仅 ESP USB-JTAG，不是暂停目标）")
+    _uid(s)
+    _esp_port(s)
+    s.add_argument("--run", action="store_true", help="停止前先恢复目标运行")
+    s.set_defaults(func=run_unified_command(_stop, services=("esp",)))
+
     s = ps.add_parser("step", parents=[common_parser()], help="单步执行（源码级；无 DWARF 时退化为指令级）")
     _uid(s)
     _esp_port(s)
@@ -354,7 +361,35 @@ def _run(c: ApiClient, args):
             return 1
         data = cl.post(f"/api/probes/{uid}/zone/debug/continue")
         payload, st = _with_state(cl, uid, data)
-    finish(args, payload, f"已继续运行  ({st})")
+    text = "已继续运行"
+    if not getattr(args, "json_", False) and data.get("recovered"):
+        if data.get("state") == "halted":
+            text = "已自动恢复陈旧调试状态并暂停"
+        else:
+            text = "已自动恢复陈旧调试状态并继续运行"
+    finish(args, payload, f"{text}  ({st})")
+    return 0 if data.get("success") else 1
+
+
+def _stop(c: ApiClient, args):
+    choice, clients = _select_debug_target(c, args)
+    if choice is None:
+        return 1
+    if choice["backend"] != "esp":
+        print("错误: 目前只有 ESP USB-JTAG 通道支持 debug stop", file=sys.stderr)
+        return 2
+    cl, uid = clients["esp"], choice["uid"]
+    run_data = None
+    if getattr(args, "run", False):
+        run_data = cl.post(f"/api/esp/{uid}/debug/run")
+    data = cl.delete(f"/api/esp/{uid}/debug/session")
+    payload = dict(data)
+    if run_data is not None:
+        payload["run"] = run_data
+    text = "调试会话已停止"
+    if run_data is not None:
+        text += f"（目标: {run_data.get('state', 'unknown')}）"
+    finish(args, payload, text)
     return 0 if data.get("success") else 1
 
 
@@ -1544,14 +1579,21 @@ def _state_text(data: dict, bare: bool = False) -> str:
     pc_s = _addr(pc) if isinstance(pc, int) else "-"
     state = data.get("state", "unknown")
     error = data.get("error")
+    detail = ""
+    cause = data.get("debugcause")
+    if isinstance(cause, int):
+        detail = f"  debugcause: 0x{cause:08X}"
+        if data.get("debug_reason"):
+            detail += f" ({data['debug_reason']})"
     if bare:
         text = f"{state}  PC {pc_s}"
-        return f"{text}  错误: {error}" if error else text
+        text = f"{text}  错误: {error}" if error else text
+        return text + detail
     connected = "是" if data.get("connected") else "否"
     text = f"连接: {connected}  状态: {state}  PC: {pc_s}"
     if error:
         text += f"  错误: {error}"
-    return text
+    return text + detail
 
 
 def _resolve_addr(c: ApiClient, uid: str, text: str):

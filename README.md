@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.70.0**（支持 link protocol 2：link 已移除旧 ESP 路由/探针合并与串口依赖，ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针，不保留旧 ESP 语法；`motor` 命令域暂为占位）。本版新增 CLI 管理的 backend bundle store：`omni backend install <目录或zip>` 后，`start`/`--managed` 可独立启动 backend，不再要求先安装 GUI。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.71.0**（支持 link protocol 2；ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针）。本版新增 ESP USB-JTAG `omni debug stop [--run]`、`debug status` 的 `debugcause`/`debug_reason` 输出，以及 `debug run`/`debug reset --mode run` 对陈旧 DI 调试状态的自动复位恢复与断点保留。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -970,6 +970,7 @@ omni commander reset                          # 目标切换/重连后重置上�
 | `status` | 查询目标状态（halted/running + PC） |
 | `halt` | 暂停目标 |
 | `run` | 继续运行（continue） |
+| `stop` | 结束调试会话并释放目标（目前仅 ESP USB-JTAG；`--run` 先恢复运行；不是暂停目标） |
 | `step` | 单步，`--mode into`（默认）/ `over` / `out` |
 | `reset` | 复位，`--mode halt`（默认，复位并暂停）/ `run` / `break-symbol`（复位运行并停在入口符号；与 `flash reset` 默认运行相反） |
 | `run-to-cursor` | 运行到 `--file` + `--line` 后暂停 |
@@ -1003,6 +1004,8 @@ omni commander reset                          # 目标切换/重连后重置上�
 | `session list` | 列出已保存的会话配置 |
 | `session save <name>` | 保存会话配置（`--file` 读 JSON 文件，或 `--data` 直接给 JSON） |
 | `session load <name>` / `session del <name>` | 读取 / 删除会话配置 |
+
+> ESP USB-JTAG（esp 服务）：`status/halt/run/stop/step/reset/elf/src/bp/regs/mem/stack/locals/disasm/functions/callgraph/hover/watch` 可用；`step` 仅 `into`，`reset` 仅 `halt`/`run`，`watch set` 仅内存地址，`--managed` 不支持。目标 paused 时 `debug status` 等人读/JSON 输出附带 `debugcause` 与 `debug_reason`（如 `0x20 debug-request`）；`debug run` 遇到陈旧 DI 会自动复位恢复并返回 `recovered: true`（恢复后可能停在原有硬件断点上）。`debug stop` 只关闭调试会话，目标保持当前状态；`--run` 先恢复运行。
 
 `bp del` / `bp enable` / `bp disable` 支持两种定位方式（二选一）：`--address`（hex 或符号）
 或 `--file` + `--line`。符号地址与源码行断点地址常落在**同一函数的不同位置**，命令内部按

@@ -328,6 +328,56 @@ class UnifiedDebugTest(unittest.TestCase):
         self.assertEqual(data["state"], "halted")
         self.assertEqual(data["pc"], 0x40374B24)
 
+    def test_status_human_exposes_debugcause(self):
+        self.esp.get_map["/api/esp/esp-usb-jtag:com15/debug/status"] = {
+            "success": True, "connected": True, "state": "halted", "halted": True,
+            "pc": 0x40374B24, "debugcause": 0x20, "debug_reason": "debug-request",
+        }
+        args = self._args(["debug", "status", "--uid", "esp-usb-jtag:com15"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = debug_cmd._status(self.link, args)
+        self.assertEqual(rc, 0)
+        self.assertIn("debugcause: 0x00000020 (debug-request)", out.getvalue())
+
+    def test_run_human_notes_recovered(self):
+        self.esp.post_result = {
+            "success": True, "state": "running", "halted": False,
+            "recovered": True, "recovery_reason": "stale-debugcause-di",
+            "recovery_action": "session_reset_run",
+        }
+        args = self._args(["debug", "run", "--uid", "esp-usb-jtag:com15"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = debug_cmd._run(self.link, args)
+        self.assertEqual(rc, 0)
+        self.assertIn("已自动恢复陈旧调试状态并继续运行", out.getvalue())
+
+    def test_stop_routes_to_esp_and_supports_run(self):
+        uid = "esp-usb-jtag:com15"
+        args = self._args(["debug", "stop", "--uid", uid, "--json"])
+        self.esp.delete_result = {"success": True, "stopped": True, "uid": uid}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = debug_cmd._stop(self.link, args)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.esp.calls[-1],
+                         ("DELETE", f"/api/esp/{uid}/debug/session", None))
+        self.assertTrue(json.loads(out.getvalue())["stopped"])
+
+        args = self._args(["debug", "stop", "--uid", uid, "--run", "--json"])
+        self.esp.post_result = {"success": True, "state": "running", "halted": False}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = debug_cmd._stop(self.link, args)
+        self.assertEqual(rc, 0)
+        calls = [c for c in self.esp.calls if c[1].endswith(("/debug/run", "/debug/session"))][-2:]
+        self.assertEqual(calls[0][:2], ("POST", f"/api/esp/{uid}/debug/run"))
+        self.assertEqual(calls[1][:2], ("DELETE", f"/api/esp/{uid}/debug/session"))
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["run"]["state"], "running")
+        self.assertTrue(data["stopped"])
+
     def test_halt_run_reset_route_to_esp(self):
         self.esp.post_result = {"success": True, "state": "halted", "halted": True,
                                 "pc": 0x40374B24}
