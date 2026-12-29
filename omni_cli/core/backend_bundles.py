@@ -250,36 +250,17 @@ def _safe_zip_member(info: zipfile.ZipInfo) -> PurePosixPath:
 def _extract_zip(archive: Path, destination: Path) -> None:
     try:
         with zipfile.ZipFile(archive) as zf:
+            dest_root = destination.resolve()
             for info in zf.infolist():
                 member = _safe_zip_member(info)
                 target = destination.joinpath(*member.parts)
-                dest_root = destination.resolve()
-                if os.path.commonpath([str(dest_root), str(target.resolve())]) != str(dest_root):
+                if os.path.commonpath([str(dest_root), os.path.normpath(str(target))]) != str(dest_root):
                     raise BundleError(f"压缩包成员路径越界，拒绝安装：{info.filename!r}")
             zf.extractall(destination)
     except BundleError:
         raise
     except (zipfile.BadZipFile, OSError) as exc:
         raise BundleError(f"无法解压 bundle 压缩包 {archive}: {exc}") from None
-
-
-def _source_root(source: str | os.PathLike) -> tuple[Path, Optional[tempfile.TemporaryDirectory]]:
-    """返回待复制 bundle 根目录；zip 来源同时返回需清理的临时解压目录。"""
-
-    path = Path(source).expanduser().resolve()
-    if not path.exists():
-        raise BundleError(f"bundle 来源不存在：{path}")
-    if path.is_dir():
-        return path, None
-    if path.suffix.lower() != ".zip":
-        raise BundleError("bundle 来源必须是包含 backend-manifest.ini 的目录或 .zip 压缩包")
-    temp = tempfile.TemporaryDirectory(prefix="omni-bundle-")
-    try:
-        _extract_zip(path, Path(temp.name))
-        return _find_bundle_root(Path(temp.name)), temp
-    except Exception:
-        temp.cleanup()
-        raise
 
 
 def _bundle_ignore(root: Path):
@@ -370,49 +351,60 @@ def _replace_bundle(staging: Path, destination: Path) -> None:
             shutil.rmtree(backup, ignore_errors=True)
 
 
-def install_bundle(
-    source: str | os.PathLike, *, force: bool = False, home: Optional[str] = None,
-    progress=None,
+def _existing_bundle_or_error(
+    incoming: BackendBundle, destination: Path, *, force: bool
+) -> Optional[BackendBundle]:
+    """返回可幂等复用的已有安装；需要替换时返回 None，冲突时抛 BundleError。"""
+
+    if not destination.exists():
+        return None
+    try:
+        existing = _bundle_from_dir(destination, verify=True)
+    except BundleError:
+        existing = None
+    if existing is not None and existing.sha256 == incoming.sha256:
+        return existing
+    if existing is not None and not force:
+        raise BundleError(
+            f"{incoming.service}@{incoming.version} 已安装但内容不同"
+            f"（已安装 {existing.sha256}，本次 {incoming.sha256}）；"
+            "请提升 backend version，或加 --force 替换"
+        )
+    if existing is None and not force:
+        raise BundleError(
+            f"{incoming.service}@{incoming.version} 的目标目录已存在但不可校验："
+            f"{destination}；请检查或加 --force 修复"
+        )
+    return None
+
+
+def _drop_runtime_entries(root: Path) -> None:
+    """zip 根目录的运行时用户数据不进入共享 store（与目录来源的 ignore 行为一致）。"""
+
+    for name in _RUNTIME_ENTRIES:
+        entry = root / name
+        if entry.is_dir():
+            shutil.rmtree(entry)
+        elif entry.exists():
+            entry.unlink()
+
+
+def _install_directory_bundle(
+    root: Path, *, force: bool, home: Optional[str], tell
 ) -> BackendBundle:
-    """校验并安装一个 bundle；同版本同哈希幂等，同版本不同哈希需 ``force``。"""
+    incoming = _bundle_from_dir(root, verify=True)
+    if incoming.service == "link":
+        _adopt_link_legacy_data(root)
+    store = Path(home or bundle_home()).resolve()
+    destination = store / incoming.service / incoming.version
+    if Path(incoming.path) == destination and destination.is_dir():
+        return incoming
+    existing = _existing_bundle_or_error(incoming, destination, force=force)
+    if existing is not None:
+        return existing
 
-    def tell(message: str) -> None:
-        if progress:
-            try:
-                progress(message)
-            except Exception:  # noqa: BLE001
-                pass
-
-    tell(f"读取 backend bundle: {Path(source).name}…")
-    root, temp = _source_root(source)
     staging: Optional[Path] = None
     try:
-        incoming = _bundle_from_dir(root, verify=True)
-        if temp is None and incoming.service == "link":
-            _adopt_link_legacy_data(root)
-        store = Path(home or bundle_home()).resolve()
-        destination = store / incoming.service / incoming.version
-        if Path(incoming.path) == destination and destination.is_dir():
-            return incoming
-        if destination.exists():
-            try:
-                existing = _bundle_from_dir(destination, verify=True)
-            except BundleError:
-                existing = None
-            if existing is not None and existing.sha256 == incoming.sha256:
-                return existing
-            if existing is not None and not force:
-                raise BundleError(
-                    f"{incoming.service}@{incoming.version} 已安装但内容不同"
-                    f"（已安装 {existing.sha256}，本次 {incoming.sha256}）；"
-                    "请提升 backend version，或加 --force 替换"
-                )
-            if existing is None and not force:
-                raise BundleError(
-                    f"{incoming.service}@{incoming.version} 的目标目录已存在但不可校验："
-                    f"{destination}；请检查或加 --force 修复"
-                )
-
         destination.parent.mkdir(parents=True, exist_ok=True)
         tell(f"复制 {incoming.service}@{incoming.version} 到 CLI store…")
         staging = destination.parent / f".{incoming.version}.install-{os.getpid()}-{uuid.uuid4().hex[:8]}"
@@ -427,10 +419,9 @@ def install_bundle(
             raise BundleError("复制后的 bundle 身份与来源不一致，安装中止")
         if destination.exists():
             _replace_bundle(staging, destination)
-            staging = None
         else:
             os.replace(staging, destination)
-            staging = None
+        staging = None
         return _bundle_from_dir(destination, verify=False)
     except BundleError:
         raise
@@ -439,8 +430,66 @@ def install_bundle(
     finally:
         if staging is not None and staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        if temp is not None:
-            temp.cleanup()
+
+
+def _install_zip_bundle(
+    path: Path, *, force: bool, home: Optional[str], tell
+) -> BackendBundle:
+    """把 zip 直接解到 store 内的 staging，校验后整体改名，避免“临时解压 + 再复制”。"""
+
+    store = Path(home or bundle_home()).resolve()
+    staging: Optional[Path] = None
+    try:
+        store.mkdir(parents=True, exist_ok=True)
+        staging = store / f".install-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        staging.mkdir()
+        tell(f"解压 {path.name}…")
+        _extract_zip(path, staging)
+        root = _find_bundle_root(staging)
+        _drop_runtime_entries(root)
+        incoming = _bundle_from_dir(root, verify=True)
+        destination = store / incoming.service / incoming.version
+        existing = _existing_bundle_or_error(incoming, destination, force=force)
+        if existing is not None:
+            return existing
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        tell(f"安装 {incoming.service}@{incoming.version} 到 CLI store…")
+        if destination.exists():
+            _replace_bundle(root, destination)
+        else:
+            os.replace(root, destination)
+        return _bundle_from_dir(destination, verify=False)
+    except BundleError:
+        raise
+    except OSError as exc:
+        raise BundleError(f"安装 bundle 失败：{exc}") from None
+    finally:
+        if staging is not None and staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def install_bundle(
+    source: str | os.PathLike, *, force: bool = False, home: Optional[str] = None,
+    progress=None,
+) -> BackendBundle:
+    """校验并安装一个 bundle；同版本同哈希幂等，同版本不同哈希需 ``force``。"""
+
+    def tell(message: str) -> None:
+        if progress:
+            try:
+                progress(message)
+            except Exception:  # noqa: BLE001
+                pass
+
+    path = Path(source).expanduser().resolve()
+    tell(f"读取 backend bundle: {path.name}…")
+    if not path.exists():
+        raise BundleError(f"bundle 来源不存在：{path}")
+    if path.is_dir():
+        return _install_directory_bundle(path, force=force, home=home, tell=tell)
+    if path.suffix.lower() != ".zip":
+        raise BundleError("bundle 来源必须是包含 backend-manifest.ini 的目录或 .zip 压缩包")
+    return _install_zip_bundle(path, force=force, home=home, tell=tell)
 
 
 def scan_installed(

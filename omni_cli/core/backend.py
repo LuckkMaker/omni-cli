@@ -7,7 +7,7 @@
 - ``omni backend stop [link|bus|esp|motor]``：先优雅关停，失败再按端口定位进程树强杀。
 - ``omni backend status [link|bus|esp|motor]``：查该服务；不带位置参数时给出其余服务的汇总。
 - ``omni backend list``：列出所有已知服务的运行状态（等价于 status 的横向视图）。
-- ``omni backend install PATH``：把目录或 zip 中的 backend bundle 安装到 CLI 管理的 store。
+- ``omni backend install PATH [PATH ...]``：把目录、zip 或全量离线包安装到 CLI 管理的 store。
 - ``omni backend installed [SERVICE]`` / ``resolve`` / ``uninstall``：管理已安装版本。
 """
 
@@ -52,7 +52,10 @@ def add_parser(sub):
     sp = bsub.add_parser(
         "install", parents=[local_parser()], help="安装 backend bundle（zip/目录，或全量离线包 .zst）"
     )
-    sp.add_argument("source", metavar="PATH", help="bundle 目录或 .zip 压缩包")
+    sp.add_argument(
+        "source", nargs="+", metavar="PATH",
+        help="bundle 目录、.zip 压缩包或单个全量离线包 .zst；可一次给多个 bundle 路径",
+    )
     sp.add_argument(
         "--force", action="store_true", default=False,
         help="同版本内容不同或已安装目录损坏时强制替换",
@@ -335,33 +338,76 @@ def _list(args):
     return 0 if alive else 1
 
 
+def _is_bundle_set_source(source: str) -> bool:
+    return (
+        source.lower().endswith((".zst", ".tar.zst", ".tar"))
+        or (
+            os.path.isdir(source)
+            and not os.path.isfile(os.path.join(source, backend_bundles.MANIFEST_FILENAME))
+        )
+    )
+
+
+def _installed_bundles_human(bundles) -> str:
+    return "\n".join(
+        f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
+        for b in bundles
+    )
+
+
 def _install_bundle(args):
     try:
-        source = str(args.source)
+        sources = [str(item) for item in args.source]
         stream = sys.stderr if args.json_ else sys.stdout
+
         def progress(message: str) -> None:
             print(f"[backend] {message}", file=stream, flush=True)
-        is_set = (source.lower().endswith((".zst", ".tar.zst", ".tar")) or
-                  (os.path.isdir(source) and not os.path.isfile(os.path.join(source, backend_bundles.MANIFEST_FILENAME))))
-        if is_set:
+
+        if len(sources) == 1 and _is_bundle_set_source(sources[0]):
             bundles = backend_bundles.install_bundle_set(
-                source, force=args.force,
-                progress=progress)
-            human = "\n".join(
-                f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
-                for b in bundles)
-            finish(args, {"bundles": [b.to_dict() for b in bundles],
-                          "store": backend_bundles.bundle_home()}, human)
+                sources[0], force=args.force, progress=progress
+            )
+            finish(
+                args,
+                {"bundles": [b.to_dict() for b in bundles], "store": backend_bundles.bundle_home()},
+                _installed_bundles_human(bundles),
+            )
             return 0
-        bundle = backend_bundles.install_bundle(args.source, force=args.force, progress=progress)
+        if len(sources) == 1:
+            bundle = backend_bundles.install_bundle(
+                sources[0], force=args.force, progress=progress
+            )
+            finish(
+                args,
+                {"bundle": bundle.to_dict(), "store": backend_bundles.bundle_home()},
+                f"已安装 backend bundle: {bundle.service}@{bundle.version} "
+                f"protocol={bundle.protocol}\n  {bundle.executable}",
+            )
+            return 0
+        bundles = []
+        for index, source in enumerate(sources, 1):
+            label = os.path.basename(os.path.normpath(source))
+            progress(f"安装 [{index}/{len(sources)}] {label}…")
+            if _is_bundle_set_source(source):
+                bundles.extend(
+                    backend_bundles.install_bundle_set(
+                        source, force=args.force, progress=progress
+                    )
+                )
+            else:
+                bundles.append(
+                    backend_bundles.install_bundle(
+                        source, force=args.force, progress=progress
+                    )
+                )
+        finish(
+            args,
+            {"bundles": [b.to_dict() for b in bundles], "store": backend_bundles.bundle_home()},
+            _installed_bundles_human(bundles),
+        )
+        return 0
     except backend_bundles.BundleError as exc:
         return ctx_error(str(exc))
-    human = (
-        f"已安装 backend bundle: {bundle.service}@{bundle.version} "
-        f"protocol={bundle.protocol}\n  {bundle.executable}"
-    )
-    finish(args, {"bundle": bundle.to_dict(), "store": backend_bundles.bundle_home()}, human)
-    return 0
 
 
 def _installed_bundles(args):

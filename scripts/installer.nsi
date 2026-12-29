@@ -13,6 +13,7 @@ Unicode true
 !include "WinMessages.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -46,21 +47,36 @@ OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\OMNI CLI"
 InstallDirRegKey HKCU "${REG_APP}" "InstallDir"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
-SetCompressorDictSize 32
+; backend bundle 本身已经是 deflate 压缩数据，LZMA 收益很小但安装时解压更慢；
+; 改用 zlib 让安装阶段解压明显更快（安装器体积约增加 5%）。
+SetCompressor /SOLID zlib
 BrandingText "OMNI CLI ${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 
 Var BackendHome
-Var BackendHomeEdit
-Var BackendEnvSet
+!ifdef HAS_BACKENDS
+  Var BackendHomeEdit
+  Var BackendArgs
+  !ifdef BACKEND_LINK_FILE
+    Var BackendLinkCheck
+  !endif
+  !ifdef BACKEND_ESP_FILE
+    Var BackendEspCheck
+  !endif
+  !ifdef BACKEND_BUS_FILE
+    Var BackendBusCheck
+  !endif
+  !ifdef BACKEND_MOTOR_FILE
+    Var BackendMotorCheck
+  !endif
+!endif
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SCRIPT_DIR}\..\LICENSE"
 !ifdef HAS_BACKENDS
-  !insertmacro MUI_PAGE_COMPONENTS
+  Page custom BackendSelectPageCreate BackendSelectPageLeave
 !endif
 !insertmacro MUI_PAGE_DIRECTORY
 !ifdef HAS_BACKENDS
@@ -118,52 +134,57 @@ Section "OMNI CLI" SecMain
   WriteRegDWORD HKCU "${REG_UNINST}" "NoRepair" 1
 SectionEnd
 
-!macro InstallBackend SERVICE LABEL
-  DetailPrint "正在安装 ${LABEL} backend..."
-  System::Call 'Kernel32::SetEnvironmentVariable(t "OMNI_BACKEND_HOME", t "$BackendHome")i'
-  nsExec::ExecToStack '"${CLI_BIN}\omni.exe" backend install "$PLUGINSDIR\omni-${SERVICE}-backend.zip"'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONSTOP "安装 ${LABEL} backend 失败（退出码 $0）。$\r$\n$1" /SD IDOK
-    Abort
-  ${EndIf}
-  ${If} $BackendEnvSet != 1
-    WriteRegStr HKCU "Environment" "OMNI_BACKEND_HOME" "$BackendHome"
-    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
-    StrCpy $BackendEnvSet 1
-  ${EndIf}
+!macro QueueBackend BACKEND_ZIP
+  StrCpy $BackendArgs "$BackendArgs $\"${BACKEND_ZIP}$\" "
 !macroend
 
 !ifdef BACKEND_LINK_FILE
-Section "Link backend (${BACKEND_LINK_VERSION})" SecLink
+Section "Link 后端 ${BACKEND_LINK_VERSION}" SecLink
   SetOutPath "$PLUGINSDIR"
   File /oname=$PLUGINSDIR\omni-link-backend.zip "${BACKEND_DIR}\${BACKEND_LINK_FILE}"
-  !insertmacro InstallBackend link "Link"
+  !insertmacro QueueBackend $PLUGINSDIR\omni-link-backend.zip
 SectionEnd
 !endif
 
 !ifdef BACKEND_ESP_FILE
-Section "ESP backend (${BACKEND_ESP_VERSION})" SecEsp
+Section "ESP 后端 ${BACKEND_ESP_VERSION}" SecEsp
   SetOutPath "$PLUGINSDIR"
   File /oname=$PLUGINSDIR\omni-esp-backend.zip "${BACKEND_DIR}\${BACKEND_ESP_FILE}"
-  !insertmacro InstallBackend esp "ESP"
+  !insertmacro QueueBackend $PLUGINSDIR\omni-esp-backend.zip
 SectionEnd
 !endif
 
 !ifdef BACKEND_BUS_FILE
-Section "Bus backend (${BACKEND_BUS_VERSION})" SecBus
+Section "Bus 后端 ${BACKEND_BUS_VERSION}" SecBus
   SetOutPath "$PLUGINSDIR"
   File /oname=$PLUGINSDIR\omni-bus-backend.zip "${BACKEND_DIR}\${BACKEND_BUS_FILE}"
-  !insertmacro InstallBackend bus "Bus"
+  !insertmacro QueueBackend $PLUGINSDIR\omni-bus-backend.zip
 SectionEnd
 !endif
 
 !ifdef BACKEND_MOTOR_FILE
-Section "Motor backend (${BACKEND_MOTOR_VERSION})" SecMotor
+Section "Motor 后端 ${BACKEND_MOTOR_VERSION}" SecMotor
   SetOutPath "$PLUGINSDIR"
   File /oname=$PLUGINSDIR\omni-motor-backend.zip "${BACKEND_DIR}\${BACKEND_MOTOR_FILE}"
-  !insertmacro InstallBackend motor "Motor"
+  !insertmacro QueueBackend $PLUGINSDIR\omni-motor-backend.zip
+SectionEnd
+!endif
+
+!ifdef HAS_BACKENDS
+Section "-InstallBackends"
+  ${If} $BackendArgs != ""
+    DetailPrint "正在安装选中的 backend..."
+    System::Call 'Kernel32::SetEnvironmentVariable(t "OMNI_BACKEND_HOME", t "$BackendHome")i'
+    nsExec::ExecToStack '"${CLI_BIN}\omni.exe" backend install $BackendArgs'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONSTOP "安装 backend 失败（退出码 $0）。$\r$\n$1" /SD IDOK
+      Abort
+    ${EndIf}
+    WriteRegStr HKCU "Environment" "OMNI_BACKEND_HOME" "$BackendHome"
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${EndIf}
 SectionEnd
 !endif
 
@@ -192,6 +213,99 @@ Section "Uninstall"
 SectionEnd
 
 !ifdef HAS_BACKENDS
+Function BackendSelectPageCreate
+  !insertmacro MUI_HEADER_TEXT "选择 Backend 组件" "选择要随 OMNI CLI 一起安装的 backend；版本号显示在名称后。"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 12u "OMNI CLI 本体将始终安装。勾选要安装的 backend："
+  Pop $1
+
+  !ifdef BACKEND_LINK_FILE
+    ${NSD_CreateCheckbox} 0 16u 100% 12u "Link 后端 ${BACKEND_LINK_VERSION}"
+    Pop $BackendLinkCheck
+    SectionGetFlags ${SecLink} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    ${If} $0 != 0
+      ${NSD_Check} $BackendLinkCheck
+    ${EndIf}
+  !endif
+
+  !ifdef BACKEND_ESP_FILE
+    ${NSD_CreateCheckbox} 0 33u 100% 12u "ESP 后端 ${BACKEND_ESP_VERSION}"
+    Pop $BackendEspCheck
+    SectionGetFlags ${SecEsp} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    ${If} $0 != 0
+      ${NSD_Check} $BackendEspCheck
+    ${EndIf}
+  !endif
+
+  !ifdef BACKEND_BUS_FILE
+    ${NSD_CreateCheckbox} 0 50u 100% 12u "Bus 后端 ${BACKEND_BUS_VERSION}"
+    Pop $BackendBusCheck
+    SectionGetFlags ${SecBus} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    ${If} $0 != 0
+      ${NSD_Check} $BackendBusCheck
+    ${EndIf}
+  !endif
+
+  !ifdef BACKEND_MOTOR_FILE
+    ${NSD_CreateCheckbox} 0 67u 100% 12u "Motor 后端 ${BACKEND_MOTOR_VERSION}"
+    Pop $BackendMotorCheck
+    SectionGetFlags ${SecMotor} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    ${If} $0 != 0
+      ${NSD_Check} $BackendMotorCheck
+    ${EndIf}
+  !endif
+
+  ${NSD_CreateLabel} 0 84u 100% 12u "未勾选的组件之后仍可通过 omni backend install 安装。"
+  Pop $1
+
+  nsDialogs::Show
+FunctionEnd
+
+Function BackendSelectPageLeave
+  !ifdef BACKEND_LINK_FILE
+    ${NSD_GetState} $BackendLinkCheck $0
+    ${If} $0 == ${BST_CHECKED}
+      !insertmacro SelectSection ${SecLink}
+    ${Else}
+      !insertmacro UnselectSection ${SecLink}
+    ${EndIf}
+  !endif
+  !ifdef BACKEND_ESP_FILE
+    ${NSD_GetState} $BackendEspCheck $0
+    ${If} $0 == ${BST_CHECKED}
+      !insertmacro SelectSection ${SecEsp}
+    ${Else}
+      !insertmacro UnselectSection ${SecEsp}
+    ${EndIf}
+  !endif
+  !ifdef BACKEND_BUS_FILE
+    ${NSD_GetState} $BackendBusCheck $0
+    ${If} $0 == ${BST_CHECKED}
+      !insertmacro SelectSection ${SecBus}
+    ${Else}
+      !insertmacro UnselectSection ${SecBus}
+    ${EndIf}
+  !endif
+  !ifdef BACKEND_MOTOR_FILE
+    ${NSD_GetState} $BackendMotorCheck $0
+    ${If} $0 == ${BST_CHECKED}
+      !insertmacro SelectSection ${SecMotor}
+    ${Else}
+      !insertmacro UnselectSection ${SecMotor}
+    ${EndIf}
+  !endif
+FunctionEnd
+
 Function BackendPageCreate
   !insertmacro MUI_HEADER_TEXT "Backend 安装位置" "选择 OMNI CLI 与桌面应用共用的 backend store 根目录。"
   nsDialogs::Create 1018
@@ -199,14 +313,16 @@ Function BackendPageCreate
   ${If} $0 == error
     Abort
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 28u "选中的 backend 将安装到：$\r$\n<目录>\<服务>\<版本>，供 OMNI CLI / Link / Bus / Motor 共用。"
+  ${NSD_CreateLabel} 0 0 100% 12u "选中的 backend 将安装到："
   Pop $1
-  ${NSD_CreateText} 0 34u 100% 14u "$BackendHome"
+  ${NSD_CreateLabel} 0 16u 100% 12u "<目录>\<服务>\<版本>，供 OMNI CLI / Link / Bus / Motor 共用。"
+  Pop $1
+  ${NSD_CreateText} 0 38u 100% 14u "$BackendHome"
   Pop $BackendHomeEdit
-  ${NSD_CreateButton} 0 54u 80u 16u "恢复默认路径"
+  ${NSD_CreateButton} 0 58u 80u 16u "恢复默认路径"
   Pop $2
   ${NSD_OnClick} $2 BackendDefaultClick
-  ${NSD_CreateLabel} 0 78u 100% 18u "只有在组件页勾选至少一个 backend 时才会写入 OMNI_BACKEND_HOME。"
+  ${NSD_CreateLabel} 0 82u 100% 12u "只有在上一步勾选至少一个 backend 时才会写入 OMNI_BACKEND_HOME。"
   Pop $3
   nsDialogs::Show
 FunctionEnd
@@ -226,7 +342,6 @@ FunctionEnd
 
 Function .onInit
   InitPluginsDir
-  StrCpy $BackendEnvSet 0
   ReadEnvStr $0 "OMNI_BACKEND_HOME"
   ${If} $0 == ""
     ReadRegStr $0 HKCU "Environment" "OMNI_BACKEND_HOME"
@@ -237,22 +352,23 @@ Function .onInit
   StrCpy $BackendHome $0
 
   !ifdef HAS_BACKENDS
+  StrCpy $BackendArgs ""
   ${If} ${Silent}
     ${GetParameters} $R0
     ClearErrors
     ${GetOptions} $R0 "/WITH_BACKENDS" $R1
     ${If} ${Errors}
       !ifdef BACKEND_LINK_FILE
-        SectionSetFlags ${SecLink} 0
+        !insertmacro UnselectSection ${SecLink}
       !endif
       !ifdef BACKEND_ESP_FILE
-        SectionSetFlags ${SecEsp} 0
+        !insertmacro UnselectSection ${SecEsp}
       !endif
       !ifdef BACKEND_BUS_FILE
-        SectionSetFlags ${SecBus} 0
+        !insertmacro UnselectSection ${SecBus}
       !endif
       !ifdef BACKEND_MOTOR_FILE
-        SectionSetFlags ${SecMotor} 0
+        !insertmacro UnselectSection ${SecMotor}
       !endif
     ${EndIf}
   ${EndIf}

@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.73.0**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版把 backend 存储环境变量更名为 `OMNI_BACKEND_HOME`，并让 CLI 安装器内嵌 link / esp / bus / motor backend 组件、提供组件页与 backend 安装位置选择；`omni-offline-backend-*.zst` 和 `omni backend install` 继续保留。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.74.0**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版重做安装器的 backend 选择页，完整显示各组件版本号并调整文字行距；选中的 backend 合并为一次 `omni backend install` 调用批量安装，安装器改用 zlib 压缩。`omni backend install` 也支持一次传入多个 bundle 路径，zip 安装改为直接解压到 store 内 staging，去掉重复复制。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -160,6 +160,13 @@ GUI 仓库（OMNI Link / Bus / Motor）不再带 `vendor/omni-backend`、
 `build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
 `scripts/cli-release.ps1`（发布包）与 `scripts/make-installer.ps1`（NSIS 安装包）。
 
+`build.ps1` 的安装器步骤要求 `dist\release\omni-artifacts.json` 与其中引用的
+`dist\release\bundles\` 文件已经存在；缺失时会在构建前直接报错并提示先运行
+`scripts\build-artifacts.ps1`，不会再静默生成只有 CLI 的“完整”安装包。
+`build.ps1` 不构建 backend bundle；构建完成后会通过 `scripts\build-artifacts.ps1`
+刷新清单，四个服务 bundle 齐全时重新生成 `omni-offline-backend-*.zst`。单独调用
+`scripts\make-installer.ps1` 且只需 CLI-only 安装器时，需显式传 `-NoBackends`。
+
 版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
 会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
 `skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。离线 zst 制品版本也在同一文件手工修改：
@@ -208,10 +215,12 @@ sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
 
 - 按用户安装到 `%LOCALAPPDATA%\Programs\OMNI CLI\bin`，无需管理员；
 - 自动把该目录加入用户 PATH，卸载时移除；
-- 安装器内嵌 link / esp / bus / motor 四个 backend bundle：GUI 安装时可在组件页勾选要安装的服务，
+- 安装器内嵌 link / esp / bus / motor 四个 backend bundle：GUI 安装时可在选择页勾选要安装的服务
+  （名称后显示完整版本号，默认全选），
   并在「Backend 安装位置」页选择共享 store 根目录（默认 `%LOCALAPPDATA%\omni\bundles`；
   已有 `OMNI_BACKEND_HOME` 时预填该路径）；安装器会把选定路径写入用户级 `OMNI_BACKEND_HOME`，
-  再调用 `omni backend install` 安装到该 store。CLI 与 OMNI Link / Bus / Motor 共用这个 store；
+  再用一次 `omni backend install <zip...>` 把选中的 backend 安装到该 store。
+  CLI 与 OMNI Link / Bus / Motor 共用这个 store；
 - 静默安装 `/S` 默认只安装 CLI（供桌面应用安装器嵌入，保持原有行为）；需要静默安装全部
   backend 时用 `/S /WITH_BACKENDS`。不选 backend 或只装 CLI 时，仍可随时用
   `omni backend install <zip|zst>`（或离线 zst）安装到 `OMNI_BACKEND_HOME` / 默认 store；
@@ -329,7 +338,7 @@ OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、
 | `stop [link\|bus\|esp\|motor]` | 停止后端：先走 HTTP 优雅关停；若后端僵死（事件循环被探针操作阻塞）则按端口定位进程树强杀，并等进程真正退出 |
 | `status [link\|bus\|esp\|motor]` | 查询运行状态（退出码 0=运行中，1=未运行；不带服务名时同时输出其余服务的汇总） |
 | `list` | 横向列出所有服务的运行状态（`--json` 给出 `services` 数组） |
-| `install PATH [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store；同版本同哈希幂等，不同哈希需 `--force` |
+| `install PATH [PATH ...] [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store；可一次传多个 bundle 路径（`--json` 返回 `bundles`）；同版本同哈希幂等，不同哈希需 `--force` |
 | `installed [SERVICE] [--verify]` | 列出已安装 bundle（`--json` 含 `bundles` / `issues` / `store`）；`--verify` 重新校验可执行文件哈希 |
 | `resolve [SERVICE] [--protocol N] [--min-version V]` | 选出最高兼容版本；`--json` 返回 `service`、`version`、`protocol`、`executable`、`bundlePath` 等，供应用消费 |
 | `uninstall SERVICE VERSION` | 移除指定版本；该服务有运行中的后端时拒绝，需先 `backend stop` |
@@ -343,6 +352,7 @@ omni backend list --json
 omni backend stop bus
 
 omni backend install .\omni-link-backend-bundle.zip
+omni backend install .\omni-link-backend-bundle.zip .\omni-bus-backend-bundle.zip   # 一次安装多个
 omni backend installed
 omni backend resolve link --protocol 2 --json
 ```

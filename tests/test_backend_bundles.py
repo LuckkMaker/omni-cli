@@ -186,6 +186,57 @@ class BackendBundleStoreTest(unittest.TestCase):
                 self.assertFalse((home / "escaped.txt").exists())
                 self.assertFalse((root / "escaped.txt").exists())
 
+    def test_zip_install_extracts_directly_into_store_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            source = _make_bundle(root / "source", version="2.0.1", protocol=2)
+            (source / "packs").mkdir()
+            (source / "packs" / "vendor.pack").write_bytes(b"pack")
+            (source / "user-devices.xml").write_text("<devices/>", encoding="utf-8")
+            archive = root / "bundle.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                for item in source.rglob("*"):
+                    if item.is_file():
+                        zf.write(item, f"release/{item.relative_to(source).as_posix()}")
+            with mock.patch.dict(os.environ, self._env(home)):
+                # zip 来源不能再经过“解压到系统临时目录 + copytree 到 store”的旧路径。
+                with mock.patch.object(
+                    backend_bundles.shutil,
+                    "copytree",
+                    side_effect=AssertionError("zip install must not copy an extracted tree"),
+                ):
+                    installed = backend_bundles.install_bundle(archive)
+                installed_root = Path(installed.path)
+                self.assertEqual(installed_root, home.resolve() / "link" / "2.0.1")
+                self.assertTrue((installed_root / _artifact("link")).is_file())
+                self.assertFalse((installed_root / "packs").exists())
+                self.assertFalse((installed_root / "user-devices.xml").exists())
+                self.assertEqual(
+                    [p.name for p in home.iterdir() if p.name.startswith(".install-")],
+                    [],
+                )
+
+    def test_cli_installs_multiple_bundle_paths_in_one_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            link = _make_bundle(root / "link", service="link", version="1.0.2", protocol=2)
+            bus = _make_bundle(root / "bus", service="bus", version="0.7.2", protocol=1)
+            with mock.patch.dict(os.environ, self._env(home)):
+                rc, out = _run_cli(
+                    ["backend", "install", str(link), str(bus), "--json"]
+                )
+                self.assertEqual(rc, 0)
+                payload = json.loads(out)
+                self.assertEqual(
+                    [bundle["service"] for bundle in payload["bundles"]],
+                    ["link", "bus"],
+                )
+                self.assertEqual(payload["store"], str(home.resolve()))
+                self.assertTrue((home / "link" / "1.0.2").is_dir())
+                self.assertTrue((home / "bus" / "0.7.2").is_dir())
+
     def test_link_runtime_data_is_not_copied_into_store_but_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

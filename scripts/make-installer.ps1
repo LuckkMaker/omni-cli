@@ -114,11 +114,14 @@ if (-not $NoBackends) {
             } | Sort-Object { [version]$_.version } -Descending | Select-Object -First 1
             if ($picked) { $byService[$svc] = $picked }
         }
-        if ($byService.Count -eq 0) {
-            Write-Host "[installer] 未找到 backend bundle；生成仅 CLI 安装器（可用 omni backend install 后装）" -ForegroundColor Yellow
-        }
     }
     $bundles = @($services | Where-Object { $byService.ContainsKey($_) } | ForEach-Object { $byService[$_] })
+    if ($bundles.Count -eq 0) {
+        throw ("未找到任何可嵌入的 backend bundle（清单：$manifestPath；目录：$backendDir）。" +
+               "完整安装包需要 backend 制品，请先运行 .\scripts\build-artifacts.ps1" +
+               "（子模块未初始化时先 git submodule update --init --recursive）；" +
+               "如只需 CLI-only 安装器请显式加 -NoBackends。")
+    }
 }
 
 New-Item -ItemType Directory -Path $DistDir -Force | Out-Null

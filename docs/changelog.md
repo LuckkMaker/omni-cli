@@ -3,6 +3,25 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.74.0（2026-12-29）
+
+- **安装器 backend 选择页**：改为自定义页面，直接用 `Link 后端 1.0.1` 这类名称展示完整版本号，
+  不再需要横向拖动；同时增大行距，把说明文字拆成独立行，避免换行文字重叠。安装位置页也改为
+  分行标签并加大间距。组件默认全选，可单独取消；之后仍可用 `omni backend install` 补装。
+- **安装器 backend 安装加速**：选中的 backend zip 合并为一次
+  `omni backend install <zip...>` 调用，不再为每个服务启动一次 `omni.exe`；安装器压缩改用
+  zlib，降低安装时解压 backend 载荷的耗时（安装器体积约增加 5%）。
+- **`omni backend install` 支持多个 bundle 路径**：`omni backend install PATH [PATH ...]`，
+  可一次安装多个 zip/目录；单个全量离线包 `.zst` 用法不变，多路径时 `--json` 返回 `bundles`。
+- **zip 安装加速**：直接解压到 store 内的 staging，校验后整体改名，去掉“临时解压到系统临时目录 +
+  再复制”的重复写入；同版本同哈希仍幂等，哈希不一致仍要求 `--force`。
+- **构建加固**：`build.ps1` 在缺少 `omni-artifacts.json` 或其中引用的 backend bundle 时提前报错，
+  并提示先运行 `scripts/build-artifacts.ps1`，不再静默生成 CLI-only 的“完整”安装包并跳过
+  offline-backend zst；`make-installer.ps1` 在未显式传 `-NoBackends` 且找不到 bundle 时直接失败；
+  `installer.nsi` 的 `BackendHomeEdit` 变量仅在 `HAS_BACKENDS` 时声明，消除核心安装包的
+  NSIS 6001 警告；`build.ps1 -OutputDir` 下安装器改为打包 `dist\release\omni.exe`，清单刷新也
+  指向同一输出目录。
+
 ## 0.73.0（2026-12-29）
 
 - **环境变量更名**：backend bundle store 覆盖变量由 `OMNI_BUNDLE_HOME` 更名为
@@ -21,7 +40,6 @@
   `OFFLINE_BACKEND_VERSION` / `OFFLINE_TOOLCHAIN_VERSION`，`build-offline-backend.py` 与
   `build-toolchain-archive.py` 默认读取对应常量，不再按 bundle 签名自动复用或递增版本；
   仍需临时覆盖时保留 `--version`。
-
 ## 0.72.0（2026-12-29）
 
 - 移除已弃用的 `omni esp` 隐藏兼容命令域（`domains/esp`、`commands.esp` 旧别名、

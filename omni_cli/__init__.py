@@ -9,7 +9,7 @@
 同一模块对象的兼容别名，便于已安装脚本和测试过渡；新代码直接 import core/domains。
 """
 
-__version__ = "0.73.1"
+__version__ = "0.74.0"
 
 # 离线发布制品版本（与 CLI 版本一起在本文件手工维护，构建脚本不再自动递增）
 OFFLINE_BACKEND_VERSION = "0.2.1"
