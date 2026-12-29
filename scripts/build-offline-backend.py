@@ -6,8 +6,9 @@ bus, motor) plus an ``offline-backend-manifest.json``. Installed with:
     omni backend install omni-offline-backend-<version>-win-x64.zst
 
 Without ``--version`` the archive version is automatic: the newest existing
-archive is reused when its cliVersion and service bundle signature are
-unchanged; otherwise the patch version is incremented (first archive: 0.1.0).
+archive is reused when its service bundle signature is unchanged; a CLI-only
+version change does not bump the offline archive. Otherwise the patch version
+is incremented (first archive: 0.1.0).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ def _signature(artifacts: dict) -> tuple:
             str(item.get("sha256", "")),
         ))
     entries.sort()
-    return str(artifacts.get("cliVersion", "")), tuple(entries)
+    return tuple(entries)
 
 
 def _archive_manifest(path: Path) -> dict | None:

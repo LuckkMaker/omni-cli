@@ -11,6 +11,8 @@
 - 清理已退役 `omni-link-esp` 的安装探测候选（`core/autoinstall.py`）；不再从
   `OMNI Link for ESP32` / `omni-link-esp` 目录查找旧后端。
 - README / `skills/omni-cli/SKILL.md` / AGENTS 同步统一入口与当前服务路由。
+- 构建脚本修正：`omni-offline-backend-*.zst` 的自动版本只随各后端 bundle 的
+  `service/version/protocol/sha256` 变化递增；仅 CLI 版本变化不再误增离线包版本。
 
 ## 0.71.0（2026-12-29）
 

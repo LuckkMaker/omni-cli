@@ -185,9 +185,9 @@ SHA256SUMS.txt
 `build-artifacts.ps1` 的版本只读取 `omni_cli/__init__.py` 与各后端 `backend-manifest.ini`，
 默认不递增；`-BumpVersion patch|minor|major` 仅递增 CLI 的 `__version__`（仍需同步
 changelog/README/skill）。四服务 bundle 齐全时，脚本最后自动调用
-`scripts/build-offline-backend.py`：若当前 `cliVersion` + 各 bundle 的
-`service/version/protocol/sha256` 与最新离线包 manifest 相同，则复用该 zst；否则自动递增
-离线包 patch 版本并生成新的 `omni-offline-backend-<version>-win-x64.zst`。
+`scripts/build-offline-backend.py`：若各 bundle 的 `service/version/protocol/sha256`
+与最新离线包 manifest 相同，则复用该 zst（只改 CLI 版本不触发）；backend bundle 有变化
+时自动递增离线包 patch 版本并生成新的 `omni-offline-backend-<version>-win-x64.zst`。
 `-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；`-SkipOfflineBackend` 可显式跳过。
 
 `omni-cli/vendor/omni-backend` 是 backend 源码的固定版本来源；bundle 的

@@ -15,9 +15,10 @@
     自己需要的 CLI 安装器和 service bundle。制品不会提交。
 
     四个服务齐全时默认还会调用 build-offline-backend.py 生成/刷新
-    omni-offline-backend-<version>-win-x64.zst：内容（cliVersion + 各 bundle 的
-    version/protocol/sha256）与现有最新离线包一致时复用旧文件；有变化时自动递增
-    离线包 patch 版本并生成新文件。部分 -Services 构建不自动生成，沿用已有最新 zst。
+    omni-offline-backend-<version>-win-x64.zst：各 bundle 的
+    version/protocol/sha256 与现有最新离线包一致时复用旧文件（仅 CLI 版本变化不触发）；
+    backend bundle 有变化时自动递增离线包 patch 版本并生成新文件。部分 -Services
+    构建不自动生成，沿用已有最新 zst。
 
 .PARAMETER OutputDir
     输出目录，默认 <repo>\dist\release。
