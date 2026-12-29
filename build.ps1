@@ -205,6 +205,17 @@ if ($buildInstaller) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# Keep the app-facing artifact manifest in sync with the CLI setup just built.
+# Applications verify omni-artifacts.json's cliInstaller.sha256, so a rebuild
+# through this legacy entrypoint must refresh it automatically.
+$artifactManifest = Join-Path $ScriptDir "dist\release\omni-artifacts.json"
+$artifactScript = Join-Path $ScriptDir "scripts\build-artifacts.ps1"
+if ((Test-Path -LiteralPath $artifactManifest) -and (Test-Path -LiteralPath $artifactScript)) {
+    Write-Host "--- 刷新 omni-artifacts.json / SHA256SUMS.txt ---" -ForegroundColor Yellow
+    & $artifactScript -SkipCli -SkipBundles
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 # 汇总本次产物（只列出实际存在的文件）。
 $defaultDist = Join-Path $ScriptDir "dist\release"
 $exeDir = if ($buildRelease -or -not $OutputDir) { $defaultDist } else { $OutputDir }
