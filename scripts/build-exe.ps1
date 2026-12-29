@@ -30,7 +30,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
-$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist" }
+$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist\release" }
 $WorkDir   = Join-Path $RepoRoot "build\pyinstaller"
 $SpecDir   = Join-Path $RepoRoot "build"
 $Entry     = Join-Path $ScriptDir "omni_cli_main.py"

@@ -206,9 +206,9 @@ if ($buildInstaller) {
 }
 
 # 汇总本次产物（只列出实际存在的文件）。
-$defaultDist = Join-Path $ScriptDir "dist"
+$defaultDist = Join-Path $ScriptDir "dist\release"
 $exeDir = if ($buildRelease -or -not $OutputDir) { $defaultDist } else { $OutputDir }
-$releaseDir = if ($OutputDir) { $OutputDir } else { Join-Path $defaultDist "cli-release" }
+$releaseDir = if ($OutputDir) { $OutputDir } else { Join-Path $defaultDist "portable" }
 $setupDir = if ($OutputDir) { $OutputDir } else { $defaultDist }
 $exeName = if ($IsWindows -or $env:OS -eq "Windows_NT") { "omni.exe" } else { "omni" }
 $artifacts = @()

@@ -46,7 +46,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
-$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist" }
+$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist\release" }
 $InitFile  = Join-Path $RepoRoot "omni_cli\__init__.py"
 $NsiFile   = Join-Path $ScriptDir "installer.nsi"
 $Readme    = Join-Path $RepoRoot "README.md"

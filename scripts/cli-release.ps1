@@ -68,7 +68,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot   = Split-Path -Parent $ScriptDir
-$DistDir    = Join-Path $RepoRoot "dist"
+$DistDir    = Join-Path $RepoRoot "dist\release"
 $CliProj    = $RepoRoot
 $TemplateDir = Join-Path $ScriptDir "cli-install"
 $CliExe     = Join-Path $DistDir "omni.exe"
@@ -141,7 +141,7 @@ function Invoke-SignFile($signTool, $path) {
 $py = Find-Python
 $version = Get-CliVersion $py
 $versionTag = "omni-cli-$version-win64"
-$releaseDir = if ($OutputDir) { $OutputDir } else { Join-Path $DistDir "cli-release" }
+$releaseDir = if ($OutputDir) { $OutputDir } else { Join-Path $DistDir "portable" }
 
 # -Clean 只允许删除专用输出目录，避免误删项目根、python/ 或 dist/。
 $releaseFull = [System.IO.Path]::GetFullPath($releaseDir).TrimEnd("\")
