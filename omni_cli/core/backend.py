@@ -12,6 +12,7 @@
 """
 
 import json
+import os
 import sys
 import time
 
@@ -49,7 +50,7 @@ def add_parser(sub):
     sp.set_defaults(func=_list)
 
     sp = bsub.add_parser(
-        "install", parents=[local_parser()], help="安装 backend bundle（含 manifest 的目录或 zip）"
+        "install", parents=[local_parser()], help="安装 backend bundle（zip/目录，或全量离线包 .zst）"
     )
     sp.add_argument("source", metavar="PATH", help="bundle 目录或 .zip 压缩包")
     sp.add_argument(
@@ -336,6 +337,17 @@ def _list(args):
 
 def _install_bundle(args):
     try:
+        source = str(args.source)
+        is_set = (source.lower().endswith((".zst", ".tar.zst", ".tar")) or
+                  (os.path.isdir(source) and not os.path.isfile(os.path.join(source, backend_bundles.MANIFEST_FILENAME))))
+        if is_set:
+            bundles = backend_bundles.install_bundle_set(source, force=args.force)
+            human = "\n".join(
+                f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
+                for b in bundles)
+            finish(args, {"bundles": [b.to_dict() for b in bundles],
+                          "store": backend_bundles.bundle_home()}, human)
+            return 0
         bundle = backend_bundles.install_bundle(args.source, force=args.force)
     except backend_bundles.BundleError as exc:
         return ctx_error(str(exc))

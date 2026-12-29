@@ -424,23 +424,23 @@ def env_port(service_name: Optional[str] = None) -> Optional[int]:
 
 
 def candidate_ports(service_name: Optional[str] = None) -> list[int]:
-    """按优先级收集候选后端端口（去重保留顺序）"""
+    """按优先级收集候选后端端口（去重保留顺序）。
+
+    Per-owner isolation: an explicit environment port (app-spawned CLI) comes
+    first; otherwise only this CLI owner's runtime/config ports are considered.
+    A globally registered backend.json points at another owner's process and
+    must not be auto-attached here.
+    """
     ports: list[int] = []
-    # 共享登记表：当前真正在跑的后端（应用托管 / 手工启动）——优先复用，
-    # 避免 CLI 另起一个后端去抢同一设备。
-    shared = read_shared_runtime(service_name)
-    # 登记表写的是另一个服务（端口/文件被串写）时不能当本服务候选。
-    if shared and shared.get("service") in (None, service(service_name).name) and shared.get("port"):
-        ports.append(int(shared["port"]))
+    env = env_port(service_name)
+    if env:
+        ports.append(env)
     rt = read_runtime(service_name)
     if rt and rt.get("port"):
         ports.append(int(rt["port"]))
     cfg = read_config_port(service_name)
     if cfg:
         ports.append(cfg)
-    env = env_port(service_name)
-    if env:
-        ports.append(env)
     seen = set()
     out = []
     for p in ports:

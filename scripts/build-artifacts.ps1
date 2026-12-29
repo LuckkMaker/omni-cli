@@ -255,6 +255,18 @@ if ($toolchainZips.Count -gt 0) {
         sha256 = Get-Sha256 $tz.FullName
     }
 }
+$backendZips = @(Get-ChildItem -LiteralPath $OutputDir -Filter 'omni-offline-backend-*-win-x64.zst' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+if ($backendZips.Count -gt 0) {
+    $bz = $backendZips[0]
+    $bzVersion = ""
+    if ($bz.Name -match '^omni-offline-backend-(.+)-win-x64\.zst$') { $bzVersion = $Matches[1] }
+    $result.backendOffline = [ordered]@{
+        kind = "offline-backend"
+        version = $bzVersion
+        file = $bz.Name
+        sha256 = Get-Sha256 $bz.FullName
+    }
+}
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($manifestPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
 
@@ -265,6 +277,9 @@ foreach ($entry in $bundleResults) {
 }
 if ($result.Contains("toolchainOffline")) {
     $checksumLines += "$($result.toolchainOffline.sha256)  $($result.toolchainOffline.file)"
+}
+if ($result.Contains("backendOffline")) {
+    $checksumLines += "$($result.backendOffline.sha256)  $($result.backendOffline.file)"
 }
 $checksumLines += "$(Get-Sha256 $manifestPath)  omni-artifacts.json"
 [System.IO.File]::WriteAllLines((Join-Path $OutputDir "SHA256SUMS.txt"), $checksumLines, $utf8NoBom)

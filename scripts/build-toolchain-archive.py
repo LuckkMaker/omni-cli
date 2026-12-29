@@ -27,6 +27,9 @@ from pathlib import Path
 CMAKE_VERSION = "3.30.2"
 NINJA_VERSION = "1.12.1"
 XTENSA_VERSION = "esp-15.2.0_20251204"
+ARM_GCC_VERSION = "14.2.1"
+CLANG_VERSION = "19.1.5"
+CMSIS_VERSION = "2.13.0"
 
 
 def _find_licenses(root: Path, target: Path, prefix: str) -> None:
@@ -51,6 +54,12 @@ def main() -> int:
     parser.add_argument("--idf-version", default="6.1.1")
     parser.add_argument("--esptool-dir", default=None,
                         help="standalone esptool sidecar 目录（默认从兄弟仓库 omni-backend 的 dist 取）")
+    parser.add_argument("--arm-gcc-dir", default=None,
+                        help="ARM GNU Toolchain 14.2 rel1 根目录")
+    parser.add_argument("--clang-dir", default=None,
+                        help="compilers.arm.llvm.embedded 19.1.5 根目录")
+    parser.add_argument("--cmsis-dir", default=None,
+                        help="cmsis-toolbox 根目录")
     parser.add_argument("--keep-staging", action="store_true")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
@@ -64,8 +73,25 @@ def main() -> int:
     xtensa_src = tools_root / "xtensa-esp-elf" / XTENSA_VERSION / "xtensa-esp-elf"
     esptool_src = Path(args.esptool_dir) if args.esptool_dir else (
         repo.parent / "omni-backend" / "dist" / "esp" / "omni-esp-backend" / "sidecars" / "esptool")
+    arm_gcc_src = Path(args.arm_gcc_dir or os.environ.get("OMNI_ARM_GCC_DIR") or
+                       r"D:\ToolChain\Arm GNU Toolchain arm-none-eabi\14.2 rel1")
+    if args.clang_dir:
+        clang_src = Path(args.clang_dir)
+    elif os.environ.get("OMNI_CLANG_DIR"):
+        clang_src = Path(os.environ["OMNI_CLANG_DIR"])
+    else:
+        import glob
+        found = sorted(glob.glob(os.path.join(os.path.expanduser("~"), ".vcpkg", "artifacts", "*",
+                                              "compilers.arm.llvm.embedded", CLANG_VERSION)))
+        clang_src = Path(found[-1]) if found else Path(
+            r"C:\Users\Geehy\.vcpkg\artifacts\2139c4c6\compilers.arm.llvm.embedded\19.1.5")
+    cmsis_src = Path(args.cmsis_dir or os.environ.get("OMNI_CMSIS_DIR") or
+                     r"D:\ToolChain\cmsis-toolbox-windows-amd64")
     for label, src in (("cmake", cmake_src), ("ninja", ninja_src), ("xtensa-esp-elf", xtensa_src),
-                       ("esptool sidecar", esptool_src / "esptool.exe")):
+                       ("esptool sidecar", esptool_src / "esptool.exe"),
+                       ("ARM GCC", arm_gcc_src / "bin" / "arm-none-eabi-gcc.exe"),
+                       ("clang", clang_src / "bin" / "clang.exe"),
+                       ("cmsis-toolbox", cmsis_src / "bin" / "cbuild.exe")):
         if not src.exists():
             print(f"missing {label}: {src}", file=sys.stderr)
             return 2
@@ -83,16 +109,28 @@ def main() -> int:
         shutil.copytree(xtensa_src, root / "xtensa-esp-elf")
         print("copying esptool sidecar...", flush=True)
         shutil.copytree(esptool_src, root / "esptool")
+        print("copying ARM GCC...", flush=True)
+        shutil.copytree(arm_gcc_src, root / "gcc-arm-none-eabi" / ARM_GCC_VERSION)
+        print("copying ARM clang/LLVM...", flush=True)
+        shutil.copytree(clang_src, root / "llvm-embedded" / CLANG_VERSION)
+        print("copying CMSIS-Toolbox...", flush=True)
+        shutil.copytree(cmsis_src, root / "cmsis-toolbox" / CMSIS_VERSION)
         print("copying licenses...", flush=True)
         licenses = root / "licenses"
         _find_licenses(cmake_src, licenses, "cmake")
         _find_licenses(xtensa_src, licenses, "xtensa-esp-elf")
+        _find_licenses(arm_gcc_src, licenses, "arm-gcc")
+        _find_licenses(clang_src, licenses, "clang")
+        _find_licenses(cmsis_src, licenses, "cmsis-toolbox")
         (licenses / "THIRD_PARTY_NOTICES.md").write_text(
             "# OMNI offline build toolchain bundle\n\n"
             f"- CMake {CMAKE_VERSION} (BSD-3-Clause)\n"
             f"- Ninja {NINJA_VERSION} (Apache-2.0)\n"
             f"- xtensa-esp-elf {XTENSA_VERSION} (GCC/binutils/newlib; GPL with runtime exceptions)\n\n"
             "- esptool 5.7.0 (GPL-2.0-or-later; standalone PyInstaller sidecar)\n\n"
+            f"- Arm GNU Toolchain {ARM_GCC_VERSION} (GCC/binutils/newlib; GPL with runtime exceptions)\n"
+            f"- LLVM/Clang {CLANG_VERSION} (Apache-2.0 with LLVM exceptions)\n"
+            f"- CMSIS-Toolbox {CMSIS_VERSION} (Apache-2.0)\n\n"
             "These tools are separate executables copied from the Espressif IDF tool "
             "distribution. See accompanying license files and the upstream projects for "
             "source and license terms.\n",
@@ -115,6 +153,13 @@ def main() -> int:
                                    "executable": "xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc.exe"},
                 "esptool": {"version": "5.7.0", "dir": "esptool",
                             "executable": "esptool/esptool.exe"},
+                "arm-none-eabi-gcc": {"version": ARM_GCC_VERSION,
+                                      "dir": f"gcc-arm-none-eabi/{ARM_GCC_VERSION}",
+                                      "executable": f"gcc-arm-none-eabi/{ARM_GCC_VERSION}/bin/arm-none-eabi-gcc.exe"},
+                "clang": {"version": CLANG_VERSION, "dir": f"llvm-embedded/{CLANG_VERSION}",
+                          "executable": f"llvm-embedded/{CLANG_VERSION}/bin/clang.exe"},
+                "cmsis-toolbox": {"version": CMSIS_VERSION, "dir": f"cmsis-toolbox/{CMSIS_VERSION}",
+                                  "executable": f"cmsis-toolbox/{CMSIS_VERSION}/bin/cbuild.exe"},
             },
         }
         (root / "tool-manifest.json").write_text(

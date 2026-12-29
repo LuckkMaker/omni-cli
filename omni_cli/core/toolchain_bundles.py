@@ -107,6 +107,7 @@ def install_archive(path: str | os.PathLike, *, force: bool = False,
             dst = dest_root / tool_dir
             if not src.is_dir():
                 raise ToolchainBundleError(f"归档缺少工具目录: {tool_dir}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
             staging = dst.parent / f".{dst.name}.install-{os.getpid()}-{uuid.uuid4().hex[:8]}"
             backup = dst.parent / f".{dst.name}.backup-{os.getpid()}-{uuid.uuid4().hex[:8]}"
             try:

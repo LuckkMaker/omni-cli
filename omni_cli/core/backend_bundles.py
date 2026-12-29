@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import configparser
 import hashlib
+import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import tempfile
 import uuid
 import zipfile
@@ -465,6 +467,63 @@ def scan_installed(
                 issues.append(str(exc))
     bundles.sort(key=lambda b: (_version_key(b.version), b.version, b.path))
     return bundles, issues
+
+
+def install_bundle_set(source: str | os.PathLike, *, force: bool = False,
+                       home: Optional[str] = None) -> list[BackendBundle]:
+    """Install every backend zip listed in an offline-backend multi-bundle archive."""
+    path = Path(source).expanduser().resolve()
+    if not path.exists():
+        raise BundleError(f"backend 离线包不存在：{path}")
+    temp: Optional[tempfile.TemporaryDirectory] = None
+    try:
+        if path.is_file() and path.name.lower().endswith((".zst", ".tar.zst", ".tar")):
+            tar = shutil.which("tar")
+            if not tar:
+                raise BundleError("需要支持 zstd 的 tar 来解包 backend 离线包")
+            temp = tempfile.TemporaryDirectory(prefix="omni-backend-set-")
+            dest = Path(temp.name)
+            proc = subprocess.run([tar, "-xf", str(path), "-C", str(dest)],
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=600)
+            if proc.returncode != 0:
+                raise BundleError(f"解包 backend 离线包失败（exit={proc.returncode}）: {(proc.stderr or proc.stdout)[-400:]}")
+            root = dest
+        elif path.is_dir():
+            root = path
+        else:
+            raise BundleError("backend 离线包需要 .zst/.tar.zst 文件或解开的目录")
+        manifests = sorted(root.rglob("offline-backend-manifest.json"), key=lambda p: len(p.parts))
+        if not manifests:
+            raise BundleError("不是全量 backend 离线包：未找到 offline-backend-manifest.json")
+        manifest_path = manifests[0]
+        base = manifest_path.parent
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BundleError(f"offline-backend-manifest.json 无法解析: {exc}") from None
+        if manifest.get("kind") != "backend-bundle-set":
+            raise BundleError("offline-backend-manifest.json 的 kind 不是 backend-bundle-set")
+        entries = manifest.get("bundles") or []
+        if not entries:
+            raise BundleError("backend 离线包没有 bundles 条目")
+        installed = []
+        for entry in entries:
+            rel = str(entry.get("file") or "")
+            target = base / rel
+            if not target.is_file():
+                raise BundleError(f"backend 离线包缺少 bundle：{rel}")
+            digest = hashlib.sha256()
+            with open(target, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest().lower() != str(entry.get("sha256", "")).lower():
+                raise BundleError(f"backend bundle sha256 不匹配: {rel}")
+            installed.append(install_bundle(target, force=force, home=home))
+        return installed
+    finally:
+        if temp is not None:
+            temp.cleanup()
 
 
 def installed_bundles(

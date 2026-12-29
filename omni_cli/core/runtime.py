@@ -120,6 +120,19 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
     - 全部不可达时，记录“端口在监听但 HTTP 不通”的端口（僵死后端），
       交给调用方给出可执行的提示，而不是误报“后端未启动”。
     """
+    explicit_port = getattr(args, "backend_port", None)
+    env_port = settings.env_port(service_name)
+    fixed_port = explicit_port or env_port
+    if args.managed and fixed_port:
+        # An app-spawned CLI or an explicit --backend-port must never start a
+        # second backend: just attach to the fixed port (and fail if unreachable).
+        ports = [int(fixed_port)]
+        port, info = client.select_healthy(ports, service=service_name)
+        if info is not None and port is not None:
+            _warn_backend(service_name, info)
+            return client.ApiClient(port, args.timeout), None, []
+        hung = [int(fixed_port)] if client.port_open(int(fixed_port)) else []
+        return None, None, hung
     if args.managed:
         proc, port = client.start_managed(args.timeout, service_name)
         info = client.health_info(port, service=service_name)
@@ -128,9 +141,13 @@ def _resolve(args, service_name: str = settings.DEFAULT_SERVICE):
         return client.ApiClient(port, args.timeout), lambda: client.stop(proc.pid), []
 
     ports = []
-    if args.backend_port:
-        ports.append(args.backend_port)
-    ports += settings.candidate_ports(service_name)
+    if fixed_port:
+        # Explicit port (env inherited from the owning app, or --backend-port)
+        # has priority over this CLI owner's saved ports; do not fall through to
+        # another owner's backend just because the fixed port is down.
+        ports.append(int(fixed_port))
+    else:
+        ports += settings.candidate_ports(service_name)
 
     # 只接受 service 与目标一致的健康响应；多个实例时优先版本最高者。
     port, info = client.select_healthy(ports, service=service_name)

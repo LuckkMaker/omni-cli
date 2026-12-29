@@ -79,10 +79,9 @@ class BackendIdentityTest(unittest.TestCase):
                     "version": "9.9.9", "protocol": 1,
                 }), encoding="utf-8")
                 with mock.patch.dict(os.environ, {"OMNI_STATE_DIR": tmp}):
-                    self.assertEqual(
-                        settings.candidate_ports("link")[0], bus.port,
-                    )
-                    # candidate_ports only accepts service==link; a record advertising bus is skipped.
+                    # D42: a globally registered backend belongs to another owner;
+                    # candidate_ports no longer auto-attaches to backend.json.
+                    self.assertNotIn(bus.port, settings.candidate_ports("link"))
                 registry.write_text(json.dumps({
                     "service": "bus", "port": bus.port, "pid": 1,
                     "version": "9.9.9", "protocol": 1,
@@ -98,6 +97,11 @@ class BackendIdentityTest(unittest.TestCase):
                     "version": "2.0.0", "protocol": 2,
                 }), encoding="utf-8")
                 with mock.patch.dict(os.environ, {"OMNI_STATE_DIR": tmp}):
+                    args = SimpleNamespace(backend_port=None, managed=False, timeout=2)
+                    c, cleanup, hung = runtime._resolve(args, "link")
+                    self.assertIsNone(c)
+                with mock.patch.dict(os.environ, {"OMNI_STATE_DIR": tmp,
+                                                 "OMNI_BACKEND_PORT": str(link.port)}):
                     args = SimpleNamespace(backend_port=None, managed=False, timeout=2)
                     c, cleanup, hung = runtime._resolve(args, "link")
                     self.assertIsNotNone(c)
