@@ -116,19 +116,29 @@ omni build -b stm32f407ig --project-dir examples\basic\template -t flash
 
 
 
-ESP32-S3 USB Serial/JTAG（独立 `esp` 服务，后端 ≥ 0.1.0）：
+ESP32-S3 USB Serial/JTAG：对外统一使用 `probe` / `flash` / `debug` 命令（后端仍是独立的
+`esp` 服务；公开帮助中没有 `omni esp` 命令）。ESP 设备用 `--uid esp-...` 或 `--port COMx`
+选择，只有一个 ESP 通道时可省略：
 
 ```powershell
-omni esp list
-omni esp info --port COM23
-omni esp flash program --port COM23 --offset 0x0 omni.bin
-omni esp flash verify --port COM23 --offset 0x0 omni.bin
-omni esp flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
-omni esp reset --port COM23
+omni probe list --refresh                                       # 同时列出 ARM 探针与 ESP 通道
+omni flash program --port COM15 --offset 0x0 .\omni.bin        # 默认 CDC/esptool
+omni flash program --port COM15 --transport jtag --offset 0x0 .\omni.bin
+omni flash verify --port COM15 --offset 0x0 .\omni.bin
+omni flash read --port COM15 --type range --addr 0x0 --size 256 --out .\readback.bin
+omni flash reset --port COM15                                   # 复位并运行
+omni flash reset --transport jtag --port COM15
+omni debug status --port COM15                                  # USB-JTAG/OpenOCD 调试
+omni debug elf load .\build\...\omni.elf
+omni debug bp add --file main.c --line 53
+omni debug run
+omni debug stop --run
 ```
 
-ESP 通道用 `--port` 或 `--uid` 选择（唯一通道可省略）；`omni flash` 只用于 ARM 探针，
-不再接受 `--port`/`--chip`/`--flash-offset`（无旧语法兼容）。串口打开（`omni serial open --port COM23`）
+`flash` 的 ESP 路径默认 CDC/esptool，`--transport jtag` 走 USB-JTAG/OpenOCD；ESP 的
+`--chip`/`--flash-mode`/`--flash-freq`/`--flash-size`/`--offset` 参数与 ARM 探针原参数并存。
+ESP 调试仅支持 `step --mode into`、`reset --mode halt|run`、硬件断点、`watch set --address`；
+需先 `omni backend start esp`，不接受 `--managed`。串口打开（`omni serial open --port COM15`）
 与 esptool 烧录互斥，串口占用时烧录会报 409 并提示关闭占用。
 
 ## 命令地图
@@ -142,7 +152,6 @@ ESP 通道用 `--port` 或 `--uid` 选择（唯一通道可省略）；`omni fla
 | 芯片 | `target list --search stm32f4`、`target info <part>` |
 | Pack/设备库 | `pack list\|preview\|import\|remove`、`device list\|info\|summary\|custom\|flm-info` |
 | Flash | `flash program\|verify\|compare\|erase\|blank-check\|read\|fill\|reset\|cancel` |
-| ESP | `esp list\|info`、`esp flash program\|verify\|erase\|read`、`esp reset`（独立 esp 服务） |
 | RTT | `rtt start\|stop\|status\|channels\|read\|send\|device run\|halt\|status\|reset` |
 | Commander | `commander exec <cmd...>`、`commander shell --command "a; b"`、`commander reset\|cancel` |
 | 调试 | `debug status\|halt\|run\|stop\|step\|reset\|run-to-cursor`、`elf load\|info`、`src files\|line\|content\|search\|symbol`、`bp add\|list\|del\|enable\|disable\|clear`、`regs`、`mem read\|resolve\|usage`、`stack\|locals`、`disasm`、`functions`、`callgraph`、`hover`、`watch eval\|set`、`periph list\|regs\|nvic\|scb\|systick`、`session list\|save\|load\|del` |
@@ -226,11 +235,12 @@ GCC `-fcallgraph-info=su -fstack-usage`，clang `-fstack-usage`），可能触�
 函数指针、递归、汇编等缺口。旧 `omni.htm`/`.ci` 会被拒绝，提示 `--clean` 重建。
 分析开关写入构建目录缓存，换编译器/构建类型时各自独立。
 
-**服务路由**：域命令固定连自己的服务——`serial` / `net` / `usb` 走 `bus`，`esp` 走
-`esp`，其余走 `link`；`--service` 只能重复本域服务，不匹配会在联网前报用法错误（退出码 2）。
-`system` 是跨服务查询，可用 `--service link|bus|esp|motor`。四个服务是**独立进程、
-独立登记表**（`%LOCALAPPDATA%\omni-{link,bus,esp,motor}\backend.json`），互不影响；
-`motor` 命令域暂为占位，待 OMNI Motor 应用完成后再接入。
+**服务路由**：后端仍是 `link` / `bus` / `esp` / `motor` 四个独立进程、独立登记表
+（`%LOCALAPPDATA%\omni-{link,bus,esp,motor}\backend.json`），互不影响；
+`serial` / `net` / `usb` 固定走 `bus`，`probe` / `flash` / `debug` 等统一命令按目标设备
+自动路由 `link` 或 `esp`（也可用 `--service esp` 显式限定），并用 `--uid` 或 ESP 的
+`--port` 选择具体通道；`system` 是跨服务查询，`--service link|bus|esp|motor` 均可。
+`--service` 与命令支持的服务不匹配会在联网前报用法错误（退出码 2）；`motor` 命令域暂为占位。
 
 完整参数见 `D:\workspace\embedded\omni-cli\README.md`，或 `omni <cmd> -h`。
 

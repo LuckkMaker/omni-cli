@@ -20,6 +20,8 @@
 - 配套后端 `esp ≥ 0.4.0` 提供新字段与自动恢复；旧 esp 后端字段缺失时按原行为降级
   （`debug stop` 使用的 `DELETE /debug/session` 在 0.3.0 已存在）。ESP 调试仍不支持
   `--managed`，需先启动常驻 esp 后端。
+- 文档：README 与 `skills/omni-cli/SKILL.md` 同步为统一入口
+  （`omni probe list` / `omni flash` / `omni debug`），移除 `omni esp` 公开命令文档。
 
 ## 0.70.0（2026-12-28）
 

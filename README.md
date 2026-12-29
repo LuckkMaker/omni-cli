@@ -235,20 +235,20 @@ omni flash program .\app.hex
 omni backend stop
 ```
 
-ESP32-S3 使用 USB Serial/JTAG 时走独立 `esp` 服务（需要 esp 后端 ≥ 0.1.0）：
+ESP32-S3 使用 USB Serial/JTAG 时走独立 `esp` 服务；对外统一用 `probe` / `flash` / `debug`
+（公开帮助中没有 `omni esp`）：
 
 ```powershell
-omni esp list
-omni esp info --port COM23
-omni esp flash program --port COM23 --offset 0x0 .\omni.bin
-omni esp flash verify --port COM23 --offset 0x0 .\omni.bin
-omni esp flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
-omni esp reset --port COM23
+omni probe list --refresh
+omni flash program --port COM23 --offset 0x0 .\omni.bin
+omni flash verify --port COM23 --offset 0x0 .\omni.bin
+omni flash read --port COM23 --type range --addr 0x0 --size 256 --out readback.bin
+omni flash reset --port COM23
 ```
 
-ESP 命令不接受探针 `--uid` 来选 ARM 探针；通道用 `--port` 或 `--uid` 选择（只有唯一通道时可省略）。
-后端通过 `OMNI_ESPTOOL`（或 PATH/IDF 工具环境）查找 esptool；ESP 烧录与已打开的串口互斥。
-旧的 `omni flash --port/--chip/--flash-offset` 已移除。
+ESP 通道用 `--port` 或 `--uid` 选择（只有唯一通道时可省略）；`--transport cdc|jtag` 选择
+默认 esptool/CDC 或 USB-JTAG/OpenOCD。ESP 烧录与已打开的串口互斥；`omni flash` 同时服务
+ARM 探针与 ESP，不再有单独的 `omni esp` 公开命令组。
 
 ## 后端连接的三种模式
 
@@ -298,14 +298,14 @@ ESP 命令不接受探针 `--uid` 来选 ARM 探针；通道用 `--port` 或 `--
 
 ### `backend` — 后端生命周期与 bundle 管理（link / bus / esp / motor 四个服务）
 
-OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、独立登记表（`esp` 服务与
-`omni esp` 已落地；`motor` 命令域暂为占位）：
+OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、独立登记表（`esp` 服务
+由统一 `probe` / `flash` / `debug` 路由；`motor` 命令域暂为占位）：
 
 | 服务 | 用途 | 登记表 | 状态目录环境变量 |
 | --- | --- | --- | --- |
 | `link` | 探针 / 烧录 / RTT / 调试 | `%LOCALAPPDATA%\omni-link\backend.json` | `OMNI_STATE_DIR` |
 | `bus` | 串口 / 网络 / Modbus / USB | `%LOCALAPPDATA%\omni-bus\backend.json` | `OMNI_BUS_STATE_DIR` |
-| `esp` | ESP USB Serial/JTAG 烧录（`omni esp`） | `%LOCALAPPDATA%\omni-esp\backend.json` | `OMNI_ESP_STATE_DIR` |
+| `esp` | ESP USB Serial/JTAG 烧录与 USB-JTAG 调试 | `%LOCALAPPDATA%\omni-esp\backend.json` | `OMNI_ESP_STATE_DIR` |
 | `motor` | 电机协议 / 控制 / 遥测（CLI 占位） | `%LOCALAPPDATA%\omni-motor\backend.json` | `OMNI_MOTOR_STATE_DIR` |
 
 | 子命令 | 说明 |
@@ -348,10 +348,11 @@ bundle store。zip 安装包不携带用户数据。
 也能按端口找到并停止，确保 J-Link 等探针句柄被释放。若优雅关停的清理被探针操作卡住，
 后端自身的关停看门狗（后端仓库 `common/omni_service.py`，宽限 10s）会兜底强制退出。
 
-域命令固定连接自己的服务：`serial` / `net` / `usb` 走 `bus`，`esp` 走 `esp`，其余走 `link`；`--service`
-只能重复本域服务，指定其他服务会在联网前以退出码 2 拒绝。`system` 是跨服务查询，可用
-`--service link|bus|esp|motor` 选择。`* status` 这类只查询的命令不接受 `--managed`
-（临时后端没有会话，查到的永远是空状态）。
+`serial` / `net` / `usb` 固定走 `bus`；`probe` / `flash` / `debug` 等统一命令按目标设备
+自动路由 `link` 或 `esp`，也可用 `--service esp` 显式限定，并用 `--uid` 或 ESP 的 `--port`
+选择通道；`system` 是跨服务查询，可用 `--service link|bus|esp|motor` 选择。`--service`
+与命令支持的服务不匹配会在联网前以退出码 2 拒绝。`* status` 这类只查询的命令不接受
+`--managed`（临时后端没有会话，查到的永远是空状态）。
 
 启动失败时会打印后端 stderr 末尾（例如缺 `pymodbus`）；只有 CLI 的机器可安装对应
 backend bundle，旧安装仍会回退复用 GUI 的 `resources/python/` 里的后端。
@@ -825,42 +826,36 @@ omni pack remove Geehy.G32F020_DFP -y
 > ℹ️ 临时挂包请用 `probe connect --pack`；它不会出现在 `pack list` / `device list`，
 > 重启后端后自动消失。
 
-### `esp` — ESP32-S3 USB Serial/JTAG（esp 服务）
+### ESP32-S3 USB Serial/JTAG — 统一 probe / flash / debug
 
-独立 ESP32-S3 通道与 esptool 操作；不占用 ARM 探针，不使用 `--uid` 选择探针。
-通道选择统一用 `--uid` 或 `--port`（只有一个通道时可省略；多个通道必须指定）。
-
-| 子命令 | 说明 |
-| --- | --- |
-| `list` | 列出 ESP USB Serial/JTAG 通道（UID / 串口 / 芯片 / 设备） |
-| `info [UID]` | 识别通道的芯片、Flash、MAC 等（`--uid` / `--port` 也可选择） |
-| `flash program <file>` | 烧录 `.bin`；`--offset`（别名 `--flash-offset`）、`--erase sector\|chip`、`--no-verify`、`--no-reset` |
-| `flash verify <file>` | 校验 Flash 与文件；`--offset` |
-| `flash erase` | `--type chip`（默认）或 `range`；范围擦除用 `--addr`/`--size`（4K 对齐） |
-| `flash read --addr ADDR --size SIZE --out FILE` | 回读并写入文件；`--out` 必填 |
-| `reset` | 复位目标；`--no-run` 复位后不运行 |
-
-`program`/`verify`/`erase` 还接受 `--chip`（默认 `esp32s3`）、`--flash-mode`、`--flash-freq`、
-`--flash-size`；`read` 接受 `--flash-size`。公共 `--json`/`--quiet`/`--timeout` 及
-`--backend-port`/`--managed` 照常可用；ESP 操作默认 HTTP 超时为 `info` 120s、
-`program`/`erase` 300s、`verify`/`read` 240s、`reset` 90s。
+ESP32-S3 通道由 `omni probe list` 统一列出；烧录/校验/擦除/回读用统一 `omni flash`
+（`--port` 或 `--uid` 选择，默认 CDC/esptool，`--transport jtag` 走 USB-JTAG/OpenOCD）；
+调试用 `omni debug`（需常驻 esp 后端，先 `omni backend start esp`，不支持 `--managed`）。
 
 ```powershell
-omni esp list
-omni esp info --port COM23
-omni esp flash program --port COM23 --offset 0x0 --erase sector .\omni.bin
-omni esp flash verify --port COM23 --offset 0x0 .\omni.bin
-omni esp flash erase --port COM23 --type range --addr 0x10000 --size 4096
-omni esp flash read --port COM23 --addr 0x0 --size 256 --out readback.bin
-omni esp reset --port COM23
+omni probe list --refresh
+omni flash program --port COM23 --offset 0x0 .\omni.bin    # 默认 CDC/esptool
+omni flash program --port COM23 --transport jtag --offset 0x0 .\omni.bin
+omni flash verify --port COM23 --offset 0x0 .\omni.bin
+omni flash erase --port COM23 --type range --addr 0x10000 --size 4096
+omni flash read --port COM23 --type range --addr 0x0 --size 256 --out readback.bin
+omni flash reset --port COM23
+omni debug elf load .\build\...\omni.elf
+omni debug bp add --file main.c --line 53
+omni debug run
+omni debug stop --run
 ```
 
-ESP 烧录与 bus 串口共用 COM 租约；串口被占用时后端返回 409，关闭占用后重试。
+ESP 的 `--chip`/`--flash-mode`/`--flash-freq`/`--flash-size`/`--offset` 由统一 `flash` 接受；
+USB-JTAG 的独立 `verify`/`erase`/`read` 暂未实现（`program`（含 verify）与 `reset` 可用），
+这些操作用默认 CDC/esptool。ESP 烧录与 bus 串口共用 COM 租约；串口被占用时后端返回 409，
+关闭占用后重试。
 
-### `flash` — ARM 探针烧录 / 擦除 / 校验 / 回读
+### `flash` — Flash 烧录 / 擦除 / 校验 / 回读（ARM 探针 + ESP）
 
-只操作 ARM 调试探针（pyOCD）；ESP32-S3 请用 `omni esp ...`。旧的 `--port`/`--chip`/
-`--flash-offset` 选项已从此命令移除。
+统一 `flash` 同时服务 ARM 调试探针与 ESP USB Serial/JTAG；ARM 用 `--uid` 选择探针，
+ESP 用 `--uid` 或 `--port` 选择，ESP 默认 `--transport cdc`（esptool），`--transport jtag`
+走 USB-JTAG/OpenOCD。旧的独立 `omni esp` 命令组已不再是公开入口。
 
 除 `--uid` 外，各子命令：
 
