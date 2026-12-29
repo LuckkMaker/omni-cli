@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 
 from ..core import toolchain, toolchain_bundles
 
@@ -21,8 +22,12 @@ def add_parser(sub):
 
 
 def _install(args) -> int:
+    stream = sys.stderr if args.json_ else sys.stdout
+    def progress(message: str) -> None:
+        print(f"[toolchain] {message}", file=stream, flush=True)
     try:
-        result = toolchain_bundles.install_archive(args.path, force=args.force)
+        result = toolchain_bundles.install_archive(args.path, force=args.force,
+                                                   progress=progress)
     except toolchain_bundles.ToolchainBundleError as exc:
         print(f"错误: {exc}")
         return 1
