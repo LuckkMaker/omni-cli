@@ -241,6 +241,20 @@ $result = [ordered]@{
     }
     bundles = @($bundleResults)
 }
+# Optional offline build-toolchain archive (produced separately by
+# scripts/build-toolchain-archive.py). Include the newest one if present.
+$toolchainZips = @(Get-ChildItem -LiteralPath $OutputDir -Filter 'omni-offline-toolchain-*-win-x64.zst' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+if ($toolchainZips.Count -gt 0) {
+    $tz = $toolchainZips[0]
+    $tzVersion = ""
+    if ($tz.Name -match '^omni-offline-toolchain-(.+)-win-x64\.zst$') { $tzVersion = $Matches[1] }
+    $result.toolchainOffline = [ordered]@{
+        kind = "offline-toolchain"
+        version = $tzVersion
+        file = $tz.Name
+        sha256 = Get-Sha256 $tz.FullName
+    }
+}
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($manifestPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
 
@@ -248,6 +262,9 @@ $checksumLines = @()
 $checksumLines += "$(Get-Sha256 $cliSetupPath)  $cliSetupName"
 foreach ($entry in $bundleResults) {
     $checksumLines += "$((Get-Sha256 (Join-Path $BundleOutDir $entry.file)))  bundles/$($entry.file)"
+}
+if ($result.Contains("toolchainOffline")) {
+    $checksumLines += "$($result.toolchainOffline.sha256)  $($result.toolchainOffline.file)"
 }
 $checksumLines += "$(Get-Sha256 $manifestPath)  omni-artifacts.json"
 [System.IO.File]::WriteAllLines((Join-Path $OutputDir "SHA256SUMS.txt"), $checksumLines, $utf8NoBom)
