@@ -338,20 +338,22 @@ def _list(args):
 def _install_bundle(args):
     try:
         source = str(args.source)
+        stream = sys.stderr if args.json_ else sys.stdout
+        def progress(message: str) -> None:
+            print(f"[backend] {message}", file=stream, flush=True)
         is_set = (source.lower().endswith((".zst", ".tar.zst", ".tar")) or
                   (os.path.isdir(source) and not os.path.isfile(os.path.join(source, backend_bundles.MANIFEST_FILENAME))))
         if is_set:
-            stream = sys.stderr if args.json_ else sys.stdout
             bundles = backend_bundles.install_bundle_set(
                 source, force=args.force,
-                progress=lambda message: print(f"[backend] {message}", file=stream, flush=True))
+                progress=progress)
             human = "\n".join(
                 f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
                 for b in bundles)
             finish(args, {"bundles": [b.to_dict() for b in bundles],
                           "store": backend_bundles.bundle_home()}, human)
             return 0
-        bundle = backend_bundles.install_bundle(args.source, force=args.force)
+        bundle = backend_bundles.install_bundle(args.source, force=args.force, progress=progress)
     except backend_bundles.BundleError as exc:
         return ctx_error(str(exc))
     human = (

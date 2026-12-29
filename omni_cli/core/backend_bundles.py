@@ -371,10 +371,19 @@ def _replace_bundle(staging: Path, destination: Path) -> None:
 
 
 def install_bundle(
-    source: str | os.PathLike, *, force: bool = False, home: Optional[str] = None
+    source: str | os.PathLike, *, force: bool = False, home: Optional[str] = None,
+    progress=None,
 ) -> BackendBundle:
     """校验并安装一个 bundle；同版本同哈希幂等，同版本不同哈希需 ``force``。"""
 
+    def tell(message: str) -> None:
+        if progress:
+            try:
+                progress(message)
+            except Exception:  # noqa: BLE001
+                pass
+
+    tell(f"读取 backend bundle: {Path(source).name}…")
     root, temp = _source_root(source)
     staging: Optional[Path] = None
     try:
@@ -405,6 +414,7 @@ def install_bundle(
                 )
 
         destination.parent.mkdir(parents=True, exist_ok=True)
+        tell(f"复制 {incoming.service}@{incoming.version} 到 CLI store…")
         staging = destination.parent / f".{incoming.version}.install-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         # 根目录的运行时用户数据不随 bundle 复制（避免旧数据进入新版本并污染共享 store）。
         shutil.copytree(root, staging, symlinks=False, ignore=_bundle_ignore(root))
@@ -529,7 +539,7 @@ def install_bundle_set(source: str | os.PathLike, *, force: bool = False,
                     digest.update(chunk)
             if digest.hexdigest().lower() != str(entry.get("sha256", "")).lower():
                 raise BundleError(f"backend bundle sha256 不匹配: {rel}")
-            installed.append(install_bundle(target, force=force, home=home))
+            installed.append(install_bundle(target, force=force, home=home, progress=progress))
         return installed
     finally:
         if temp is not None:
