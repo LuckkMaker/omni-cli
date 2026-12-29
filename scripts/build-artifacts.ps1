@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     构建 OMNI 平台的发布制品（CLI 安装器 + backend bundles）。
 
@@ -7,11 +7,17 @@
 
       dist/release/OMNI-CLI-<version>-x64-setup.exe
       dist/release/bundles/omni-<service>-backend-<version>-win-x64.zip
+      dist/release/omni-offline-backend-<version>-win-x64.zst
       dist/release/omni-artifacts.json
       dist/release/SHA256SUMS.txt
 
     应用仓库不再编译 backend/CLI，只在构建时读取 omni-artifacts.json，校验并暂存
     自己需要的 CLI 安装器和 service bundle。制品不会提交。
+
+    四个服务齐全时默认还会调用 build-offline-backend.py 生成/刷新
+    omni-offline-backend-<version>-win-x64.zst：内容（cliVersion + 各 bundle 的
+    version/protocol/sha256）与现有最新离线包一致时复用旧文件；有变化时自动递增
+    离线包 patch 版本并生成新文件。部分 -Services 构建不自动生成，沿用已有最新 zst。
 
 .PARAMETER OutputDir
     输出目录，默认 <repo>\dist\release。
@@ -28,6 +34,14 @@
 .PARAMETER SkipBundles
     不重建 backend bundles，沿用 OutputDir/bundles 中已有制品。
 
+.PARAMETER BumpVersion
+    构建前显式升级 CLI 版本：none（默认）/ patch / minor / major。
+    只修改 omni_cli/__init__.py 的 __version__；发布说明仍需同步
+    docs/changelog.md、README.md 当前版本段与 skills/omni-cli/SKILL.md。
+
+.PARAMETER SkipOfflineBackend
+    不自动生成/刷新 offline-backend 离线包；清单沿用已有最新 zst（如有）。
+
 .PARAMETER NsisPath
     透传给 make-installer.ps1 的 makensis.exe。
 
@@ -35,6 +49,7 @@
     .\scripts\build-artifacts.ps1
     .\scripts\build-artifacts.ps1 -Services link,bus
     .\scripts\build-artifacts.ps1 -SkipCli -OutputDir .\dist\release
+    .\scripts\build-artifacts.ps1 -BumpVersion minor
 #>
 param(
     [string]$OutputDir = "",
@@ -43,6 +58,9 @@ param(
     [string]$Python = "",
     [switch]$SkipCli,
     [switch]$SkipBundles,
+    [ValidateSet("none", "patch", "minor", "major")]
+    [string]$BumpVersion = "none",
+    [switch]$SkipOfflineBackend,
     [string]$NsisPath = ""
 )
 
@@ -108,11 +126,29 @@ function Get-CliVersion {
     return $Matches[1]
 }
 
+function Get-LatestOfflineBackendArchive {
+    $candidates = @(Get-ChildItem -LiteralPath $OutputDir -Filter 'omni-offline-backend-*-win-x64.zst' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^omni-offline-backend-\d+\.\d+\.\d+-win-x64\.zst$' })
+    if ($candidates.Count -eq 0) { return $null }
+    return ($candidates | Sort-Object {
+        $versionText = $_.Name -replace '^omni-offline-backend-', '' -replace '-win-x64\.zst$', ''
+        [version]$versionText
+    } -Descending | Select-Object -First 1)
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "scripts\build-exe.ps1"))) {
     throw "找不到 scripts\build-exe.ps1"
 }
 if (-not $SkipCli -and (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "scripts\make-installer.ps1")))) {
     throw "找不到 scripts\make-installer.ps1"
+}
+
+if ($BumpVersion -ne "none") {
+    $bumpScript = Join-Path $ScriptDir "bump-version.ps1"
+    if (-not (Test-Path -LiteralPath $bumpScript)) { throw "找不到 scripts\bump-version.ps1" }
+    $newVersion = & $bumpScript -Part $BumpVersion
+    if (-not $newVersion) { throw "版本号升级失败" }
+    Write-Host "[artifacts] CLI 版本已升级到 $newVersion；请同步 docs/changelog.md、README.md 当前版本段与 skills/omni-cli/SKILL.md" -ForegroundColor Yellow
 }
 
 $cliVersion = Get-CliVersion
@@ -255,9 +291,28 @@ if ($toolchainZips.Count -gt 0) {
         sha256 = Get-Sha256 $tz.FullName
     }
 }
-$backendZips = @(Get-ChildItem -LiteralPath $OutputDir -Filter 'omni-offline-backend-*-win-x64.zst' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-if ($backendZips.Count -gt 0) {
-    $bz = $backendZips[0]
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$serviceSet = @($bundleResults | ForEach-Object { [string]$_.service } | Sort-Object -Unique)
+$allServicesPresent = (($serviceSet -join ",") -eq "bus,esp,link,motor")
+$offlineScript = Join-Path $ScriptDir "build-offline-backend.py"
+if (-not $SkipOfflineBackend -and $allServicesPresent -and (Test-Path -LiteralPath $offlineScript)) {
+    Write-Host "--- 生成/刷新 offline-backend 离线包（内容未变则复用，变更则递增 patch）---" -ForegroundColor Yellow
+    $previewPath = Join-Path $OutputDir ".omni-artifacts.preview.json"
+    try {
+        [System.IO.File]::WriteAllText($previewPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
+        & $py -B $offlineScript --out $OutputDir --artifacts-json $previewPath
+        if ($LASTEXITCODE -ne 0) { throw "offline-backend 离线包构建失败" }
+    } finally {
+        if (Test-Path -LiteralPath $previewPath) { Remove-Item -LiteralPath $previewPath -Force }
+    }
+} elseif ($SkipOfflineBackend) {
+    Write-Host "[artifacts] 跳过自动生成 offline-backend（-SkipOfflineBackend）；沿用已有最新 zst（如有）" -ForegroundColor DarkGray
+} else {
+    Write-Host "[artifacts] 当前清单仅含 $($serviceSet.Count)/4 个服务，跳过自动生成 offline-backend；沿用已有最新 zst（如有）" -ForegroundColor Yellow
+}
+$latestOffline = Get-LatestOfflineBackendArchive
+if ($null -ne $latestOffline) {
+    $bz = $latestOffline
     $bzVersion = ""
     if ($bz.Name -match '^omni-offline-backend-(.+)-win-x64\.zst$') { $bzVersion = $Matches[1] }
     $result.backendOffline = [ordered]@{
@@ -267,7 +322,6 @@ if ($backendZips.Count -gt 0) {
         sha256 = Get-Sha256 $bz.FullName
     }
 }
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($manifestPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
 
 $checksumLines = @()

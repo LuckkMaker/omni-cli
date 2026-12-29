@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     OMNI CLI 一键构建脚本。
 
@@ -44,6 +44,11 @@
 .PARAMETER NsisPath
     安装包模式：makensis.exe 路径；不填则自动查找（PATH / electron-builder 缓存）。
 
+.PARAMETER BumpVersion
+    构建前显式升级 CLI 版本：patch / minor / major（默认不升级）。
+    只修改 omni_cli/__init__.py 的 __version__；发布说明仍需同步
+    docs/changelog.md、README.md 当前版本段与 skills/omni-cli/SKILL.md。
+
 .PARAMETER SignTool / PfxPath / PfxPassword / CertSha1 / CertSubject / TimestampServer / RequireSigned
     发布/安装包模式：代码签名参数，原样透传。
 
@@ -51,6 +56,7 @@
     .\build.ps1                  # 默认：exe + wheel + portable zip + Setup.exe
     .\build.ps1 -Exe             # 只构建 dist\omni.exe
     .\build.ps1 -NoInstaller     # exe + 发布包（未装 NSIS 时）
+    .\build.ps1 -BumpVersion minor  # 先升 CLI 版本再构建
     .\build.ps1 -Plan
 #>
 param(
@@ -65,6 +71,8 @@ param(
     [string]$OutputDir = "",
     [string]$Python = "",
     [string]$NsisPath = "",
+    [ValidateSet("none", "patch", "minor", "major")]
+    [string]$BumpVersion = "none",
     [string]$SignTool = "",
     [string]$PfxPath = "",
     [string]$PfxPassword = "",
@@ -84,6 +92,23 @@ $InitFile       = Join-Path $ScriptDir "omni_cli\__init__.py"
 
 $buildRelease   = -not ($Exe -or $NoRelease)
 $buildInstaller = -not ($Exe -or $NoInstaller)
+
+$previewVersion = $null
+if ($BumpVersion -ne "none") {
+    $bumpScript = Join-Path $ScriptDir "scripts\bump-version.ps1"
+    if (-not (Test-Path -LiteralPath $bumpScript)) {
+        Write-Host "ERROR: 找不到 scripts\bump-version.ps1" -ForegroundColor Red
+        exit 1
+    }
+    if ($Plan) {
+        $previewVersion = & $bumpScript -Part $BumpVersion -DryRun
+        Write-Host "[plan] CLI 版本将按 $BumpVersion 升至 $previewVersion（实际构建时写入 omni_cli/__init__.py）" -ForegroundColor Yellow
+    } else {
+        $newVersion = & $bumpScript -Part $BumpVersion
+        if (-not $newVersion) { Write-Host "ERROR: 版本升级失败" -ForegroundColor Red; exit 1 }
+        Write-Host "[build] CLI 版本已升至 $newVersion；请同步 docs/changelog.md、README.md 当前版本段与 skills/omni-cli/SKILL.md" -ForegroundColor Yellow
+    }
+}
 
 if ($Exe -and ($NoRelease -or $NoInstaller)) {
     Write-Host "ERROR: -Exe 不能与 -NoRelease / -NoInstaller 组合。" -ForegroundColor Red
@@ -106,6 +131,7 @@ if (-not $version) {
     Write-Host "ERROR: 无法从 omni_cli/__init__.py 读取版本。" -ForegroundColor Red
     exit 1
 }
+if ($previewVersion) { $version = $previewVersion }
 
 function Format-Command([string]$script, [hashtable]$arguments) {
     $parts = @("powershell", "-ExecutionPolicy", "Bypass", "-File", "`"$script`"")

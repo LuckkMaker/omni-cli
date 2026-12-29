@@ -151,18 +151,24 @@ GUI 仓库（OMNI Link / Bus / Motor / Link ESP）不再带 `vendor/omni-backend
 .\build.ps1 -Exe                 # 只构建 dist\omni.exe（PyInstaller 单文件）
 .\build.ps1 -NoRelease           # 跳过发布包，只出 exe + Setup.exe
 .\build.ps1 -NoInstaller         # 跳过安装包（未装 NSIS 时）
+.\build.ps1 -BumpVersion minor   # 先升 CLI 版本再构建（只改 omni_cli/__init__.py）
 .\build.ps1 -Plan                # 只打印将执行的命令，不构建
 ```
 
 `build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
 `scripts/cli-release.ps1`（发布包）与 `scripts/make-installer.ps1`（NSIS 安装包）。
 
+版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
+会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
+`skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。
+
 ### 发布制品（GUI 的唯一来源）
 
 ```powershell
 git submodule update --init --recursive
-.\scripts\build-artifacts.ps1                 # 默认构建 CLI Setup + 四个服务 bundle
+.\scripts\build-artifacts.ps1                 # 默认构建 CLI Setup + 四个服务 bundle + offline-backend zst
 .\scripts\build-artifacts.ps1 -Services link,bus
+.\scripts\build-artifacts.ps1 -BumpVersion minor -SkipCli   # 只升版本并重建 bundle/离线包（复用已有 CLI setup）
 ```
 
 输出到 `dist\release\`：
@@ -170,9 +176,19 @@ git submodule update --init --recursive
 ```text
 OMNI-CLI-<version>-x64-setup.exe
 bundles\omni-<service>-backend-<version>-win-x64.zip
+omni-offline-backend-<version>-win-x64.zst   # 四服务齐全时默认自动生成/刷新
+omni-offline-toolchain-<version>-win-x64.zst # 可选，build-toolchain-archive.py 产出后自动收录
 omni-artifacts.json          # 版本、协议、文件、SHA-256
 SHA256SUMS.txt
 ```
+
+`build-artifacts.ps1` 的版本只读取 `omni_cli/__init__.py` 与各后端 `backend-manifest.ini`，
+默认不递增；`-BumpVersion patch|minor|major` 仅递增 CLI 的 `__version__`（仍需同步
+changelog/README/skill）。四服务 bundle 齐全时，脚本最后自动调用
+`scripts/build-offline-backend.py`：若当前 `cliVersion` + 各 bundle 的
+`service/version/protocol/sha256` 与最新离线包 manifest 相同，则复用该 zst；否则自动递增
+离线包 patch 版本并生成新的 `omni-offline-backend-<version>-win-x64.zst`。
+`-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；`-SkipOfflineBackend` 可显式跳过。
 
 `omni-cli/vendor/omni-backend` 是 backend 源码的固定版本来源；bundle 的
 `backend-manifest.ini` 仍由 backend 构建脚本生成。应用安装器不再复制私有 backend

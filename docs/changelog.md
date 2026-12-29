@@ -5,6 +5,10 @@
 
 ## 0.71.0（2026-12-29）
 
+- 构建脚本：`build.ps1` / `scripts/build-artifacts.ps1` 增加 `-BumpVersion patch|minor|major`
+  （仅递增 `omni_cli/__init__.py`，发布说明仍需同步 README/changelog/skill）；
+  `build-artifacts.ps1` 默认在四服务齐全时自动生成/刷新 `omni-offline-backend-*.zst`
+  （内容未变复用、变化自动递增 patch；`-SkipOfflineBackend` 可跳过，子集构建沿用已有 zst）。
 - 新增 **`omni debug stop [--run]`**（ESP USB-JTAG）：结束持久调试会话、优雅关闭 OpenOCD 并
   释放目标租约，幂等；默认保持目标当前状态，`--run` 先恢复运行再关闭；保留后端 ELF 与断点表，
   下次调试会话自动重下启用断点。
