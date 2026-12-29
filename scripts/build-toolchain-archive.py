@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,10 +46,20 @@ def _find_licenses(root: Path, target: Path, prefix: str) -> None:
                 shutil.copy2(src, target / f"{prefix}-{src.parent.name}-{src.name}")
 
 
+def _configured_version(repo: Path) -> str:
+    init = repo / "omni_cli" / "__init__.py"
+    text = init.read_text(encoding="utf-8")
+    match = re.search(r'^OFFLINE_TOOLCHAIN_VERSION\s*=\s*"([^"]+)"', text, re.M)
+    if not match:
+        raise RuntimeError(f"无法从 {init} 解析 OFFLINE_TOOLCHAIN_VERSION")
+    return match.group(1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=None)
-    parser.add_argument("--version", default="6.1.1-1")
+    parser.add_argument("--version", default=None,
+                        help="省略时读取 omni_cli/__init__.py 的 OFFLINE_TOOLCHAIN_VERSION")
     parser.add_argument("--tools-root", default=None,
                         help="Espressif tools 根（默认 IDF_TOOLS_PATH 或 C:\\Espressif\\tools）")
     parser.add_argument("--idf-version", default="6.1.1")
@@ -63,6 +74,7 @@ def main() -> int:
     parser.add_argument("--keep-staging", action="store_true")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
+    version = args.version or _configured_version(repo)
     out_dir = Path(args.out or repo / "dist" / "release").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     tools_root = Path(args.tools_root or (
@@ -95,7 +107,7 @@ def main() -> int:
         if not src.exists():
             print(f"missing {label}: {src}", file=sys.stderr)
             return 2
-    output = out_dir / f"omni-offline-toolchain-{args.version}-win-x64.zst"
+    output = out_dir / f"omni-offline-toolchain-{version}-win-x64.zst"
     staging = Path(tempfile.mkdtemp(prefix="omni-toolchain-build-"))
     try:
         root = staging / "omni-toolchain"
@@ -139,7 +151,7 @@ def main() -> int:
         manifest = {
             "schema": 1,
             "kind": "toolchain",
-            "version": args.version,
+            "version": version,
             "idfVersion": args.idf_version,
             "os": "win",
             "arch": "x64",

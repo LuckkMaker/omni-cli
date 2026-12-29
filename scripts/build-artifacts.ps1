@@ -14,10 +14,9 @@
     应用仓库不再编译 backend/CLI，只在构建时读取 omni-artifacts.json，校验并暂存
     自己需要的 CLI 安装器和 service bundle。制品不会提交。
 
-    四个服务齐全时默认还会调用 build-offline-backend.py 生成/刷新
-    omni-offline-backend-<version>-win-x64.zst：各 bundle 的
-    version/protocol/sha256 与现有最新离线包一致时复用旧文件（仅 CLI 版本变化不触发）；
-    backend bundle 有变化时自动递增离线包 patch 版本并生成新文件。部分 -Services
+    四个服务齐全时默认还会调用 build-offline-backend.py 生成/覆盖
+    omni-offline-backend-<version>-win-x64.zst；版本取 omni_cli/__init__.py 的
+    OFFLINE_BACKEND_VERSION（手工维护，不自动递增或复用）。部分 -Services
     构建不自动生成，沿用已有最新 zst。
 
 .PARAMETER OutputDir
@@ -41,7 +40,7 @@
     docs/changelog.md、README.md 当前版本段与 skills/omni-cli/SKILL.md。
 
 .PARAMETER SkipOfflineBackend
-    不自动生成/刷新 offline-backend 离线包；清单沿用已有最新 zst（如有）。
+    不生成/覆盖 offline-backend 离线包；清单沿用已有最新 zst（如有）。
 
 .PARAMETER NsisPath
     透传给 make-installer.ps1 的 makensis.exe。
@@ -327,7 +326,7 @@ $serviceSet = @($bundleResults | ForEach-Object { [string]$_.service } | Sort-Ob
 $allServicesPresent = (($serviceSet -join ",") -eq "bus,esp,link,motor")
 $offlineScript = Join-Path $ScriptDir "build-offline-backend.py"
 if (-not $SkipOfflineBackend -and $allServicesPresent -and (Test-Path -LiteralPath $offlineScript)) {
-    Write-Host "--- 生成/刷新 offline-backend 离线包（内容未变则复用，变更则递增 patch）---" -ForegroundColor Yellow
+    Write-Host "--- 生成 offline-backend 离线包（版本取 omni_cli/__init__.py 的 OFFLINE_BACKEND_VERSION）---" -ForegroundColor Yellow
     $previewPath = Join-Path $OutputDir ".omni-artifacts.preview.json"
     try {
         [System.IO.File]::WriteAllText($previewPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
@@ -337,9 +336,9 @@ if (-not $SkipOfflineBackend -and $allServicesPresent -and (Test-Path -LiteralPa
         if (Test-Path -LiteralPath $previewPath) { Remove-Item -LiteralPath $previewPath -Force }
     }
 } elseif ($SkipOfflineBackend) {
-    Write-Host "[artifacts] 跳过自动生成 offline-backend（-SkipOfflineBackend）；沿用已有最新 zst（如有）" -ForegroundColor DarkGray
+    Write-Host "[artifacts] 跳过生成 offline-backend（-SkipOfflineBackend）；沿用已有最新 zst（如有）" -ForegroundColor DarkGray
 } else {
-    Write-Host "[artifacts] 当前清单仅含 $($serviceSet.Count)/4 个服务，跳过自动生成 offline-backend；沿用已有最新 zst（如有）" -ForegroundColor Yellow
+    Write-Host "[artifacts] 当前清单仅含 $($serviceSet.Count)/4 个服务，跳过生成 offline-backend；沿用已有最新 zst（如有）" -ForegroundColor Yellow
 }
 $latestOffline = Get-LatestOfflineBackendArchive
 if ($null -ne $latestOffline) {

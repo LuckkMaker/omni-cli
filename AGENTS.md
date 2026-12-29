@@ -86,7 +86,10 @@ Get-ChildItem tests\test_*.py | ForEach-Object { python -B $_.FullName }
 **任何用户可见的改动都必须升版本**，不允许攒着「未发布」等下次：
 
 - 版本号只有一个来源：`omni_cli/__init__.py` 的 `__version__`（`pyproject.toml` 动态读取，
-  安装包/发布包的文件名也由它决定，不要手改这些地方）。
+  安装包/发布包的文件名也由它决定，不要手改这些地方）。同一文件里的
+  `OFFLINE_BACKEND_VERSION` / `OFFLINE_TOOLCHAIN_VERSION` 是离线 zst 制品版本，
+  也由人工修改；`scripts/build-offline-backend.py` 与 `scripts/build-toolchain-archive.py`
+  直接读取对应常量，不再自动递增或复用旧包。
 - 规则：新增命令/选项、输出格式变化、安装形态变化 → minor（`0.29.0`）；兼容性修复 →
   patch（`0.29.1`）；只有内部重构、测试或文档、用户不可见 → 可以不升。
 - 同一次改动里改齐：`docs/changelog.md` 新增该版本段落（标题带日期，不写「未发布」）、

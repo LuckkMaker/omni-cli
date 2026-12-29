@@ -162,7 +162,8 @@ GUI 仓库（OMNI Link / Bus / Motor）不再带 `vendor/omni-backend`、
 
 版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
 会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
-`skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。
+`skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。离线 zst 制品版本也在同一文件手工修改：
+`OFFLINE_BACKEND_VERSION`（offline-backend）与 `OFFLINE_TOOLCHAIN_VERSION`（offline-toolchain）。
 
 ### 发布制品（GUI 的唯一来源）
 
@@ -179,7 +180,7 @@ git submodule update --init --recursive
 OMNI-CLI-<version>-x64-setup.exe
 OMNI-CLI-<version>-x64-core-setup.exe  # 供桌面应用安装器内嵌的 CLI-only 安装器（不嵌 backend）
 bundles\omni-<service>-backend-<version>-win-x64.zip
-omni-offline-backend-<version>-win-x64.zst   # 四服务齐全时默认自动生成/刷新
+omni-offline-backend-<version>-win-x64.zst   # 四服务齐全时按 OFFLINE_BACKEND_VERSION 生成
 omni-offline-toolchain-<version>-win-x64.zst # 可选，build-toolchain-archive.py 产出后自动收录
 omni-artifacts.json          # 版本、协议、文件、SHA-256
 SHA256SUMS.txt
@@ -187,11 +188,12 @@ SHA256SUMS.txt
 
 `build-artifacts.ps1` 的版本只读取 `omni_cli/__init__.py` 与各后端 `backend-manifest.ini`，
 默认不递增；`-BumpVersion patch|minor|major` 仅递增 CLI 的 `__version__`（仍需同步
-changelog/README/skill）。四服务 bundle 齐全时，脚本最后自动调用
-`scripts/build-offline-backend.py`：若各 bundle 的 `service/version/protocol/sha256`
-与最新离线包 manifest 相同，则复用该 zst（只改 CLI 版本不触发）；backend bundle 有变化
-时自动递增离线包 patch 版本并生成新的 `omni-offline-backend-<version>-win-x64.zst`。
-`-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；`-SkipOfflineBackend` 可显式跳过。
+changelog/README/skill）。四服务 bundle 齐全时，脚本最后调用
+`scripts/build-offline-backend.py` 生成/覆盖 `omni-offline-backend-<version>-win-x64.zst`，
+版本取 `omni_cli/__init__.py` 的 `OFFLINE_BACKEND_VERSION`（不再按内容自动复用或递增）；
+`scripts/build-toolchain-archive.py` 同样默认取 `OFFLINE_TOOLCHAIN_VERSION`，两者都可用各自的
+`--version` 临时覆盖。`-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；
+`-SkipOfflineBackend` 可显式跳过。
 
 `omni-cli/vendor/omni-backend` 是 backend 源码的固定版本来源；bundle 的
 `backend-manifest.ini` 仍由 backend 构建脚本生成。应用安装器不再复制私有 backend

@@ -17,6 +17,10 @@
 - `scripts/build-artifacts.ps1` 调整为先构建/复用 bundle，再把 bundle 清单交给
   `make-installer.ps1` 嵌入；`make-installer.ps1` 新增 `-BackendManifest`、`-NoBackends`。
   同时产出供桌面应用内嵌的 `OMNI-CLI-<version>-x64-core-setup.exe`（仅 CLI，不含 backend）。
+- 离线 zst 制品版本改为手工维护：`omni_cli/__init__.py` 新增
+  `OFFLINE_BACKEND_VERSION` / `OFFLINE_TOOLCHAIN_VERSION`，`build-offline-backend.py` 与
+  `build-toolchain-archive.py` 默认读取对应常量，不再按 bundle 签名自动复用或递增版本；
+  仍需临时覆盖时保留 `--version`。
 
 ## 0.72.0（2026-12-29）
 
