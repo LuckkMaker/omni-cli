@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | 操作系统 | Windows 10/11 x64（推荐） | USB 抓包与 WinUSB 请求仅 Windows；Linux/macOS 只能用串口/网络/构建等命令 |
 | Python（源码态 / wheel） | ≥ 3.9 | 单文件 `omni.exe` 自带解释器，不需要系统 Python |
-| 后端进程 | `link` / `bus` / `esp` / `motor` 四个服务 | 随 GUI 安装包分发，或从 `omni-backend` 源码启动；当前命令域为 link/bus，esp/motor 先登记服务身份；`omni backend start` |
+| 后端进程 | `link` / `bus` / `esp` / `motor` 四个服务 | CLI 管理的 backend bundle 或 `omni-backend` 源码/`omni backend start` 启动；`link`/`bus` 是命令域，`esp` 由统一 `probe`/`flash`/`debug` 路由，`motor` 域暂为占位 |
 | 第三方 Python 包 | `PyYAML` | wheel 会自动安装；仅需要 YAML 的本地命令使用。交互式 `menuconfig` 由 omni-embedded 的 CMake target 提供 |
 
 后端默认由 CLI 按注册表自动发现；没有常驻后端时，一次性命令可加 `--managed`
@@ -22,7 +22,7 @@
 | 探针枚举、烧录、RTT、调试 | J-Link 需装 [J-Link Software](https://www.segger.com/downloads/jlink/)（含驱动）；CMSIS-DAP 免驱 | `omni probe list` 为空；`flash` 报找不到探针 |
 | 工程构建 | 对应工具链：Keil `armclang`、`arm-none-eabi-gcc`、`cmake`、`ninja` | `omni build` 报工具缺失；`omni toolchain` 打印解析来源 |
 | 串口 / Modbus / 网络 | 无额外组件（Windows 10+ 自带 `usbser`，CDC 设备免驱） | — |
-| **ESP32-S3 USB Serial/JTAG 烧录**（`omni esp`） | esp 后端（≥ 0.1.0）+ esptool（`OMNI_ESPTOOL` 或 ESP-IDF 工具环境） | `omni esp list` 为空，或烧录报 503 `未找到 esptool` |
+| **ESP32-S3 USB Serial/JTAG 烧录/调试**（`omni flash` / `omni debug`，`--uid`/`--port` 选择） | esp 后端 bundle（≥ 0.4.0 调试；≥ 0.1.0 烧录）+ esptool（内置于 bundle，或 `OMNI_ESPTOOL`/ESP-IDF） | `omni probe list` 无 ESP 通道，或烧录报 503 `未找到 esptool` |
 | **USB 描述符**（解析 / 校验 / 生成） | **无**，纯离线 | — |
 | **USB CDC 收发**（M3a 已实现） | 无额外组件（Windows 10+ 自带 `usbser`） | `omni usb cdc list` 为空时先看设备管理器 |
 | **USB HID 报告**（M3b 已实现） | 无额外组件（系统 HID 驱动）；设备被独占时打不开 | `omni usb hid list` 为空 / `hid_busy` |

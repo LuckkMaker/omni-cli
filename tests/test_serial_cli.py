@@ -505,11 +505,11 @@ def _run_serial(func, c, args):
 
 def test_categorized_help():
     print("[11] 分类帮助覆盖全部命令")
-    from omni_cli.cli import COMMAND_CATEGORIES, HIDDEN_COMMANDS, build_parser, _COMMAND_INDENT, _grouped_commands
+    from omni_cli.cli import COMMAND_CATEGORIES, build_parser, _COMMAND_INDENT, _grouped_commands
     parser = build_parser()
     sub_action = next(a for a in parser._actions
                       if isinstance(a, argparse_SubParsersAction()))
-    names = {c.dest for c in sub_action._choices_actions if c.dest not in HIDDEN_COMMANDS}
+    names = {c.dest for c in sub_action._choices_actions}
     listed = set()
     for _, members in COMMAND_CATEGORIES:
         listed |= set(members)

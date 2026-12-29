@@ -3,6 +3,15 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 0.72.0（2026-12-29）
+
+- 移除已弃用的 `omni esp` 隐藏兼容命令域（`domains/esp`、`commands.esp` 旧别名、
+  `HIDDEN_COMMANDS` 及对应测试）；ESP 统一通过 `omni probe list` / `omni flash ...` /
+  `omni debug ...`（`--uid` 或 `--port` 选通道，`--transport cdc|jtag` 选烧录链路）。
+- 清理已退役 `omni-link-esp` 的安装探测候选（`core/autoinstall.py`）；不再从
+  `OMNI Link for ESP32` / `omni-link-esp` 目录查找旧后端。
+- README / `skills/omni-cli/SKILL.md` / AGENTS 同步统一入口与当前服务路由。
+
 ## 0.71.0（2026-12-29）
 
 - 构建脚本：`build.ps1` / `scripts/build-artifacts.ps1` 增加 `-BumpVersion patch|minor|major`

@@ -6,7 +6,6 @@ GUI，安装包里的后端就能直接复用。安装包布局（electron-build
     <安装目录>/resources/python/omni-link-backend.exe    # link（OMNI Link）
     <安装目录>/resources/python/omni-bus-backend.exe     # bus（OMNI Bus）
     <安装目录>/resources/python/omni-motor-backend.exe   # motor（OMNI Motor）
-    <安装目录>/resources/python/bus/omni-bus-backend.exe # ESP 应用旧布局（OMNI Link for ESP32）
     <安装目录>/resources/python/esp/omni-esp-backend.exe # esp（M27 step 04 之后）
     <安装目录>/resources/python/omni.exe                 # CLI 自身
 
@@ -48,21 +47,21 @@ def home_env_var(service_name: str) -> str:
 
 _INSTALL_DIR_NAMES: dict[str, list[str]] = {
     "link": [
-        "omni-link", "OMNI Link", "OMNI-Link", "omni-link-esp", "OMNI Link for ESP32",
+        "omni-link", "OMNI Link", "OMNI-Link",
     ],
     "bus": [
-        "omni-bus", "OMNI Bus", "OMNI-Bus", "omni-link-esp", "OMNI Link for ESP32",
+        "omni-bus", "OMNI Bus", "OMNI-Bus",
     ],
     "esp": [
-        "omni-link-esp", "OMNI Link for ESP32", "omni-esp", "OMNI ESP",
+        "omni-esp", "OMNI ESP",
     ],
     "motor": ["omni-motor", "OMNI Motor", "OMNI-Motor"],
 }
 
 _DISPLAY_NAME_PREFIXES: dict[str, tuple[str, ...]] = {
     "link": ("omni link", "omni-link"),
-    "bus": ("omni bus", "omni-bus", "omni link for esp32", "omni-link-esp"),
-    "esp": ("omni link for esp32", "omni-link-esp", "omni esp", "omni-esp"),
+    "bus": ("omni bus", "omni-bus"),
+    "esp": ("omni esp", "omni-esp"),
     "motor": ("omni motor", "omni-motor"),
 }
 

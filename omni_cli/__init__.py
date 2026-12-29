@@ -1,14 +1,15 @@
 """OMNI CLI（`omni`）
 
 本包是独立项目（以 git submodule 形式挂在 OMNI Link 仓库的 `vendor/omni-cli/`），
-内部按服务域组织：``core/`` 放公共能力，``domains/link``、``domains/bus``、
-``domains/esp``、``domains/motor`` 放各后端域命令，``local/`` 放本地工程命令。
+内部按命令域组织：``core/`` 放公共能力，``domains/link``、``domains/bus``、
+``domains/motor`` 放命令域，``local/`` 放本地工程命令；ESP 设备由统一
+``probe`` / ``flash`` / ``debug`` 命令路由到独立 ``esp`` 后端。
 
 旧的顶层模块导入路径（``omni_cli.client`` / ``omni_cli.settings`` 等）保留为
 同一模块对象的兼容别名，便于已安装脚本和测试过渡；新代码直接 import core/domains。
 """
 
-__version__ = "0.71.0"
+__version__ = "0.72.0"
 
 from .core import (  # noqa: E402
     autoinstall,

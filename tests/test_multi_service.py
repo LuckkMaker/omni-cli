@@ -83,7 +83,7 @@ def test_domain_import_isolation() -> None:
 
     root = Path(__file__).resolve().parents[1] / "omni_cli"
     violations: list[str] = []
-    for domain in ("link", "bus", "esp", "motor"):
+    for domain in ("link", "bus", "motor"):
         domain_dir = root / "domains" / domain
         for path in domain_dir.rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -101,23 +101,23 @@ def test_domain_import_isolation() -> None:
                     f"omni_cli.domains.{domain}"
                 ):
                     violations.append(f"{path.relative_to(root)} -> {target}")
-    check("link/bus/esp/motor 域之间无 import", not violations, "; ".join(violations))
+    check("link/bus/motor 域之间无 import", not violations, "; ".join(violations))
 
 
 def test_compat_aliases_and_placeholders() -> None:
-    print("[1c] 旧导入别名 / esp 命令域与 motor 占位域")
+    print("[1c] 旧导入别名 / 已移除 esp 命令域 / motor 占位域")
+    import importlib.util
     from omni_cli import client as legacy_client
+    from omni_cli import commands as legacy_commands
     from omni_cli.core import client as core_client
     from omni_cli.commands import flash as legacy_flash
-    from omni_cli.commands import esp as legacy_esp
-    from omni_cli.domains import esp, motor
-    from omni_cli.domains.esp import commands as esp_commands
+    from omni_cli.domains import motor
     from omni_cli.domains.link import flash as domain_flash
 
     check("旧 client 路径指向 core 同一模块", legacy_client is core_client)
     check("旧 commands.flash 指向 link 域同一模块", legacy_flash is domain_flash)
-    check("commands.esp 指向 esp 域同一模块", legacy_esp is esp_commands)
-    check("esp 域注册 esp 命令", esp.SERVICE == "esp" and esp.COMMANDS == ("esp",))
+    check("esp 命令域已移除", importlib.util.find_spec("omni_cli.domains.esp") is None)
+    check("旧 commands.esp 别名已移除", not hasattr(legacy_commands, "esp"))
     check("motor 域占位无命令", motor.SERVICE == "motor" and motor.COMMANDS == ())
 
 
@@ -268,8 +268,8 @@ def test_autoinstall_candidates() -> None:
     check("motor 候选指向 OMNI Motor",
           any("omni-motor" in h.lower() or "omni motor" in h.lower()
               for h in autoinstall.candidate_homes("motor")))
-    check("esp 候选指向 OMNI Link for ESP32",
-          any("omni-link-esp" in h.lower() or "omni link for esp32" in h.lower()
+    check("esp 候选不含已删除的 OMNI Link for ESP32",
+          all("omni-link-esp" not in h.lower() and "omni link for esp32" not in h.lower()
               for h in autoinstall.candidate_homes("esp")))
 
     # 环境变量显式指定时排在最前
@@ -350,13 +350,13 @@ def test_autoinstall_registry() -> None:
               autoinstall.home_from_uninstall_entry(
                   {"name": "OMNI Motor 0.1.0", "install_location": str(motor_home)}, "bus") is None)
 
-        esp_home = Path(tmp) / "OMNI Link for ESP32"
+        esp_home = Path(tmp) / "OMNI ESP"
         esp_exe = esp_home / "resources" / "python" / "esp" / "omni-esp-backend.exe"
         esp_exe.parent.mkdir(parents=True)
         esp_exe.write_bytes(b"MZ")
         check("esp 服务子目录布局反查",
               autoinstall.home_from_uninstall_entry(
-                  {"name": "OMNI Link for ESP32 0.2.0", "install_location": str(esp_home)}, "esp")
+                  {"name": "OMNI ESP 0.2.0", "install_location": str(esp_home)}, "esp")
               == str(esp_home))
 
     # 6) homes_from_registry：非 Windows 或没装 GUI 时返回空列表，装了则返回安装根目录

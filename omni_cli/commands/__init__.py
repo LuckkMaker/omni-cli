@@ -9,7 +9,6 @@ import sys as _sys
 
 from ..core import backend, stream as _stream
 from ..domains.bus import net, serial, usb
-from ..domains.esp import commands as esp
 from ..domains.link import (
     commander,
     debug,
@@ -34,7 +33,6 @@ _ALIASES = {
     "commander": commander,
     "debug": debug,
     "device": device,
-    "esp": esp,
     "file": file,
     "flash": flash,
     "monitor": monitor,
@@ -58,7 +56,7 @@ for _alias_name, _alias_module in _ALIASES.items():
 
 # 历史顺序快照，仅供外部检查；CLI 新注册路径不再依赖它。
 _MODULES = tuple(_ALIASES[name] for name in (
-    "backend", "boards", "build", "commander", "debug", "device", "file", "esp",
+    "backend", "boards", "build", "commander", "debug", "device", "file",
     "flash", "monitor", "modules", "net", "pack", "probe", "rtt", "rtos",
     "serial", "system", "target", "tool", "toolchain", "usb",
 ))

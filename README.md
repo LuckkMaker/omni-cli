@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.71.0**（支持 link protocol 2；ESP 命令只走独立 esp 服务；`omni flash` 只做 ARM 探针）。本版新增 ESP USB-JTAG `omni debug stop [--run]`、`debug status` 的 `debugcause`/`debug_reason` 输出，以及 `debug run`/`debug reset --mode run` 对陈旧 DI 调试状态的自动复位恢复与断点保留。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.72.0**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端，`omni esp` 命令组已移除）。本版清理已弃用的 `omni esp` 隐藏命令域，并移除已退役 `omni-link-esp` 的旧安装探测候选。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -236,7 +236,7 @@ omni backend stop
 ```
 
 ESP32-S3 使用 USB Serial/JTAG 时走独立 `esp` 服务；对外统一用 `probe` / `flash` / `debug`
-（公开帮助中没有 `omni esp`）：
+（旧的 `omni esp` 命令组已移除）：
 
 ```powershell
 omni probe list --refresh
@@ -248,7 +248,7 @@ omni flash reset --port COM23
 
 ESP 通道用 `--port` 或 `--uid` 选择（只有唯一通道时可省略）；`--transport cdc|jtag` 选择
 默认 esptool/CDC 或 USB-JTAG/OpenOCD。ESP 烧录与已打开的串口互斥；`omni flash` 同时服务
-ARM 探针与 ESP，不再有单独的 `omni esp` 公开命令组。
+ARM 探针与 ESP，旧的 `omni esp` 命令组已移除。
 
 ## 后端连接的三种模式
 
@@ -855,7 +855,7 @@ USB-JTAG 的独立 `verify`/`erase`/`read` 暂未实现（`program`（含 verify
 
 统一 `flash` 同时服务 ARM 调试探针与 ESP USB Serial/JTAG；ARM 用 `--uid` 选择探针，
 ESP 用 `--uid` 或 `--port` 选择，ESP 默认 `--transport cdc`（esptool），`--transport jtag`
-走 USB-JTAG/OpenOCD。旧的独立 `omni esp` 命令组已不再是公开入口。
+走 USB-JTAG/OpenOCD。旧的独立 `omni esp` 命令组已移除。
 
 除 `--uid` 外，各子命令：
 

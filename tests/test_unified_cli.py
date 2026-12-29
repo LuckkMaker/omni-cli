@@ -261,6 +261,30 @@ class UnifiedFlashTest(unittest.TestCase):
         method, path, payload = self.link.calls[-1]
         self.assertEqual(path, "/api/probes/arm-daplink-1/flash/program")
 
+    def test_esp_program_invalid_offset_and_missing_file(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = flash_cmd._program(self.link, self._esp_args([
+                "flash", "program", "--uid", "esp-usb-jtag:com15",
+                "--offset", "bad", str(self.file)]))
+        self.assertEqual(rc, 2)
+        self.assertIn("--offset", err.getvalue())
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = flash_cmd._program(self.link, self._esp_args([
+                "flash", "program", "--uid", "esp-usb-jtag:com15",
+                str(Path(self.temp.name) / "missing.bin")]))
+        self.assertEqual(rc, 1)
+
+    def test_esp_read_requires_address_and_size(self):
+        args = self._esp_args(["flash", "read", "--uid", "esp-usb-jtag:com15", "--addr", "0"])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = flash_cmd._read(self.link, args)
+        self.assertEqual(rc, 2)
+        self.assertIn("--addr", err.getvalue())
+
 
 class UnifiedProbeListTest(unittest.TestCase):
     def test_probe_list_merges_arm_and_esp(self):
@@ -290,13 +314,14 @@ class UnifiedProbeListTest(unittest.TestCase):
         self.assertIn("esp-usb-jtag:com15", out.getvalue())
         self.assertIn("ESP32-S3 USB Serial/JTAG", out.getvalue())
 
-    def test_esp_command_group_is_hidden_but_parseable(self):
+    def test_esp_command_group_is_removed(self):
         parser = build_parser()
         help_text = parser.format_help()
         self.assertNotIn("\n  esp ", help_text)
-        args = parser.parse_args(["esp", "list"])
-        self.assertEqual(args.command, "esp")
-        self.assertEqual(args.domain_service, "esp")
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(["esp", "list"])
+        self.assertEqual(ctx.exception.code, 2)
 
 
 class UnifiedDebugTest(unittest.TestCase):
