@@ -55,11 +55,13 @@ _BIN_PATTERNS = (
     "cmake*/bin",
     "ninja",
     "ninja*/bin",
+    "esptool",
     "llvm-embedded/*/bin",
     "llvm/*/bin",
     "clang*/bin",
     "gcc-arm-none-eabi/*/bin",
     "gcc/*/bin",
+    "xtensa-esp-elf*/bin",
     "cmsis-toolbox/*/bin",
     "cmsis-toolbox/bin",
 )

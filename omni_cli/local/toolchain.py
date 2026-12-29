@@ -1,14 +1,41 @@
-"""查看构建工具链解析结果：环境变量覆盖与可选工具目录优先，缺项回退系统 PATH。"""
+"""查看/安装构建工具链：共享 tool store、环境变量覆盖与 PATH 回退。"""
 
+import argparse
 import json
 
-from ..core import toolchain
+from ..core import toolchain, toolchain_bundles
 
 
 def add_parser(sub):
     p = sub.add_parser("toolchain", help="显示 cmake/ninja/编译器/工具的解析来源")
     p.add_argument("--json", dest="json_", action="store_true", help="输出 JSON（供脚本/CI 消费）")
     p.set_defaults(func=_run)
+    tp = p.add_subparsers(dest="toolchain_sub", metavar="<sub>")
+    sp = tp.add_parser("install", help="安装离线工具链归档（.zst / .zip / 目录）")
+    sp.add_argument("path", metavar="ARCHIVE", help="工具链离线归档")
+    sp.add_argument("--force", action="store_true", default=False,
+                    help="允许替换已安装工具链版本")
+    sp.add_argument("--json", dest="json_", action="store_true", default=argparse.SUPPRESS,
+                    help="输出 JSON（供脚本/CI 消费）")
+    sp.set_defaults(func=_install)
+
+
+def _install(args) -> int:
+    try:
+        result = toolchain_bundles.install_archive(args.path, force=args.force)
+    except toolchain_bundles.ToolchainBundleError as exc:
+        print(f"错误: {exc}")
+        return 1
+    # In the same process (tests/embedded use) let the next describe/prepare
+    # see the newly installed shared tool root.
+    toolchain._PREPARED = False
+    if args.json_:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"工具链已安装: {result['version']}  ->  {result['store']}")
+        for name in result["dirs"]:
+            print(f"  {name}")
+    return 0
 
 
 def _run(args) -> int:
