@@ -2,269 +2,46 @@
 
 把 OMNI Link 的调试能力（探针、烧录、RTT、设备库、Commander）和 OMNI 工程配置能力统一到一个命令行入口，便于脚本化、CI 与自动化测试。
 
-> 本仓库是独立项目：OMNI Link 以 git submodule 形式把它挂在 `vendor/omni-cli/`，
-> 安装包里的 `resources/python/omni.exe` 由本仓库的 `scripts/build-exe.ps1` 产出。
-> 调试/烧录命令仍然通过 HTTP 调用 OMNI Link 的 Python 后端。
+> 本仓库是独立项目：OMNI Link / OMNI Bus **不再内置** CLI，`omni` 由本仓库单独
+> 安装（portable zip / wheel / 安装脚本 / NSIS 安装器）。调试/烧录命令仍通过 HTTP 调用后端；
+> backend 作为独立 bundle，由 `omni backend install` 安装和管理（安装器只安装 CLI）。
 
 ## 定位
 
-OMNI CLI 有两类命令：
+OMNI CLI 的命令按依赖分三类（`omni -h` 里按 `Backend` / `Debug & Flash` /
+`Project Build` / `Serial / Network / USB` 分组显示）：
 
-- **调试/烧录类**：`backend` / `probe` / `target` / `flash` / `commander` / `debug` / `monitor` / `device` / `pack` / `rtt` / `system` / `file` / `tool`。
-  它们是 OMNI Link 后端的瘦客户端，通过 HTTP 复用 REST 接口，不复制后端业务逻辑。
+- **调试/烧录类**：`backend` / `probe` / `target` / `flash` / `commander` / `debug` / `monitor` / `rtos` / `device` / `pack` / `rtt` / `system` / `file` / `tool`。
+  它们是 link 后端的瘦客户端，通过 HTTP 复用 REST 接口，不复制后端业务逻辑。
   （例外：`file checksum` 纯本地计算，不需要后端。）
-- **工程配置/构建类**：`omni config`、`omni build`、`omni toolchain`。本地执行，
-  不经过后端，实现在 `omni_cli.config` / `omni_cli.builder` / `omni_cli.toolchain` 内；
-  只依赖 omni-emb 仓库的 `Kconfig` / `soc` / `boards` 数据和本机工具链。
+- **总线工具类**：`serial` / `net` / `usb`。bus 后端的瘦客户端，命令组默认路由到
+  bus 服务（`--service bus` 可显式重复；指定其他服务会报用法错误），收发共用 GUI 串口页的同一后端实例与接收环形缓存。
+  `usb` 覆盖描述符、WinUSB 请求、USBPcap 抓包与回归用例，依赖见
+  [docs/requirements.md](docs/requirements.md)。
+- **工程构建类**：`omni build`、`omni toolchain`、`omni boards`、`omni modules`。本地执行，
+  不经过后端；配置、头文件与导出物由 `omni build` 驱动的 CMake configure / target 生成。
 
 ```
 omni (本包)
   ├── HTTP ──▶ OMNI Link Python 后端 (server.py) ──▶ 调试探针 ──▶ 目标芯片
-  ├── 本地 ──▶ omni_cli.config ──▶ 工程配置/头文件/Keil 工程
+  ├── 本地 ──▶ omni_cli.builder ──▶ CMake configure/build ──▶ 配置头文件/固件/导出物
   └── 本地 ──▶ file checksum ──▶ 原始文件字节校验和
 ```
 
-因此：**调试/烧录命令需要后端；`omni config` 与 `omni file checksum` 不需要后端，也不需要探针。**
+因此：**调试/烧录命令需要后端；`omni build` 与 `omni file checksum` 不需要后端，也不需要探针。**
 
 ## 版本记录
 
-### 0.24.0（独立项目首版）
-
-- 从 OMNI Link 仓库（`python/omni_cli/`）拆分为独立仓库，git 历史随迁。
-- 目录改为标准 Python 布局：包在 `omni_cli/`，测试在 `tests/`，打包/发布脚本在 `scripts/`。
-- 后端定位不再假定"包目录上两级是 omni-link"：环境变量 → 持久化配置 → 仓库布局探测（含 submodule 布局）。
-- 运行时文件（`.backend.log` / `.backend_runtime.json` / `cli.config.json`）统一写用户级目录，避免弄脏 submodule。
-- 新增 `scripts/build-exe.ps1`（PyInstaller 单文件 exe），`cli-release.ps1` 改为调用它。
-- `omni backend status` 输出后端 `protocol`；后端协议高于本 CLI 支持版本时给出一条升级提示。
-
-### 0.22.0（未发布）
-
-- **移除离线工具链打包**：不再产出 `omni-toolchain.exe`，也不再附带 `toolchains/`、
-  `tools/`、`scripts/build-toolchain-offline.ps1`、`scripts/prepare-tools.ps1`。
-  构建工具（cmake / ninja / 编译器）改由用户环境提供：显式覆盖环境变量 →
-  可选工具目录（存在才生效）→ 系统 `PATH`；`omni toolchain` 仍可查看解析结果。
-- 安装包与 `package.json` 同步去掉 `toolchain:package` / `package:with-tools`，
-  以及 `toolchain/omni-toolchain.exe` 这项 extraResources。
-
-### 0.21.0（2026-10-23）
-
-- `omni build` 输出重做（仍然逐行实时转发，不缓冲、不过滤）：
-  - 头部 3 行给出工程/板·编译器·类型/构建目录，配置与构建命令显示缩写（`-v` 打全量）；
-  - 结尾给结论：成功 = 步数 + 耗时 + `Program Size` + 产物；失败 = exit + 失败目标数 + 首个错误 + 日志路径；
-  - **修复重复**：失败时不再把已经流式打印过的整份日志往 stderr 重打一遍（实测每次多 41 KB）；
-  - 新增 `--color auto|always|never`（TTY 自动着色，`NO_COLOR`/`OMNI_CLI_COLOR` 可覆盖），
-    Windows 控制台自动开启 VT；
-  - 全量原始日志落盘 `<build-dir>/build.log`（无 ANSI），`--json` 新增
-    `configure_seconds` / `build_seconds` / `log_path` / `steps` / `failed_targets` / `first_error` / `failed_phase`。
-- `-v` 恢复语义：显示完整命令；此前 `stream_build` 恒为真，`-v` 实际无效。
-- 修复源码运行时 `python -m omni_cli` 的 PYTHONPATH 继承问题：configure 阶段
-  （CMake 在构建目录里起子进程）不再报 `No module named omni_cli`。
-- 新增 `omni toolchain`（`--json`）：显示 cmake / ninja / clang / gcc / cbuild
-  的解析来源。安装目录的 `tools/` 默认前插到 `PATH`，缺失时回退系统环境；
-  显式覆盖用 `OMNI_CMAKE` / `OMNI_NINJA` / `OMNI_CLANG` / `OMNI_GCC` / `OMNI_CBUILD`。
-- `-t flash/run` 同时接受 `omni.axf`（AC6）与 `omni.elf`（GCC/CLANG）。
-- 新增独立 `omni-toolchain.exe`（离线工具链安装器）与 `omni toolchain` 的
-  `env` / `shared` / `app` / `system` 来源显示；工具链默认装到
-  `%LOCALAPPDATA%\OMNI\toolchains`，不再塞进主安装包。
-
-### 0.16.0（2026-10-22）
-
-- `omni config bsp` 的 map 自动发现优先看 `build/<board>/**/*.map`：此前会抓到 `Listings/`、`Objects/`、`out/` 下的陈旧/其它板的 map，把不属于本板的设备实例写进 `bsp_config.h`（例如 f103cb 里多出 `_dev_gpioe`）。
-  设备来源的正则本身没问题，`GPIO_DEVICE_DEFINE(gpiob, GPIOB)` 能正确解析成 `_dev_gpiob`。
-### 0.15.0（2026-10-22）
-
-- `omni build` 支持 GCC 产物：`omni.elf`（GCC/CLANG）与 `omni.axf`（AC5/AC6）并存识别；
-  GCC 侧没有 armlink 的 `Program Size`，改从 `omni.size.txt`（`arm-none-eabi-size`）
-  解析 `gnu_size`（text/data/bss）并在输出与 `--json` 里给出。
-### 0.14.0（2026-10-22）
-
-- `omni config bsp` 生成的 `bsp_config.h` 内容稳定化：注释不再写入「来自 linker map /
-  源码扫描」这类随构建状态变化的信息，避免 configure 期（map 还不存在）与构建后
-  生成不同字节、造成无意义 diff。来源信息仍打印在日志里。
-### 0.13.0（2026-10-22）
-
-- `omni build -t` 目标体系（对齐 `west build -t`）：
-  - `-t size` → 构建 `omni-size-<project>` 目标；
-  - `-t clean` → 等价 `--clean`；
-  - `-t flash` / `-t run` → 构建完成后调用 `omni flash program <omni.axf>`（`--runner-arg` 透传参数）；
-  - 其它值 → 原样透传给 `cmake --build --target`。
-- runner 与 CMake 配置统一使用「当前 CLI」（PATH 上版本更低时自动退回 `python -m omni_cli`）。
-### 0.12.0（2026-10-22）
-
-- `omni build` 对齐 west 的行为：
-  - **默认跳过 CMake 配置**（构建目录已有 `CMakeCache.txt` 时），`--cmake` 强制重新配置；
-  - 构建目录与上下文绑定：cache 里的 board/compiler/build-type 不一致时报错并提示 `--clean`；
-  - 新增 `-t/--target`（只构建指定目标，如 `omni-size-template`）；
-  - 新增 `-o/--cmake-arg`（透传 cmake 参数，注意写成 `--cmake-arg=-DFOO=1`）；
-  - `-t` 让给 `--target`，构建类型改用 `--build-type`。
-### 0.11.0（2026-10-22）
-
-- 新增 `omni build`：本地 CMake 配置 + 构建（Ninja），产物路径与尺寸直接返回：
-  - 构建目录固定 `<project>/build/<board>/<COMPILER>/<buildtype>`；
-  - `--clean` / `--configure-only` / `-j` / `--json` / `-v`；
-  - 自动把「当前 CLI」传给 CMake（`-DOMNI_CLI` 或 `-DOMNI_CLI_PYTHON`+`-DOMNI_CLI_MODULE`），
-    不再依赖 `PATH` 上的 omni 版本。
-- `omni config bsp` 的 map 自动发现增加 `build/**/*.map`（CMake 产物目录）。
-### 0.10.0（2026-10-22）
-
-- 新增 `omni modules`：`list` / `check` / `generate`（本地命令，不依赖后端）：
-  - 扫描 `modules/<dir>/omni/module.yml` 与 `omni/modules/<name>/module.yml`
-    （后者对应 Zephyr 的 `cmake-ext`，用于上游镜像仓库）；
-  - `generate` 写出 `omni/cmake/omni_modules.cmake` 与 `omni/Kconfig.modules`，
-    `--check` 校验生成物是否漂移（不一致返回 2）。
-### 0.9.0（2026-10-22）
-
-- 新增 `omni boards`：`list` / `show` / `check` / `sync`（本地命令，不依赖后端）：
-  - 板事实来自 `omni/boards/<board>/board.yml`；
-  - `check` 比对工程 `boards/<board>/startup/*` 与 HAL 模块里的原始文件；
-  - `sync` 只补缺失文件，默认不覆盖已有文件，可生成 HAL 配置头模板。
-- 新增依赖 `PyYAML>=6.0`。
-- README：修正 `project` 段标题为 `config`。
-### 0.8.0（2026-10-22）
-
-- 新增 `omni file`：
-  - `info`：解析 bin/hex/elf 的格式、大小、段信息；
-  - `checksum`：本地计算 modbus-crc16 / crc16-ccitt / crc32 / add8 / xor8 / add16，
-    支持 `--start` / `--end` 字节范围。
-- 新增 `omni flash compare <file>`：对比目标 Flash/RAM 与固件文件，返回首个不一致地址、
-  差异总数与差异列表（`--max-diffs` / `--fail-fast`），不写目标。
-- 新增 `omni tool map <file.map>`：解析 ARM 链接器 map，输出 ROM/RAM 使用、区域、
-  分类与 ROM Top 条目。
-- 后端新增 `POST /api/probes/{uid}/flash/compare`；Flash 地址对比前自动
-  `reset_and_halt`，避免读到陈旧 Flash。
-
-### 0.7.0（2026-10-21）
-
-- **破坏性变更**：`omni project` 重命名为 `omni config`，子命令 `generate`（默认）/ `menuconfig` / `bsp` / `sync-keil`；不保留旧命令。
-- **破坏性变更**：板级选项 `--target` 改为 `-b/--board`；`probe connect --target` 仍表示芯片型号，未变。
-- **破坏性变更**：环境变量 `OMNI_TARGET` 改为 `OMNI_BOARD`。
-- 包结构：`omni_cli.project` → `omni_cli.config`；`context` 上提为 `omni_cli.context`。
-- 命令注册改为单一来源（`commands.add_all_parsers`），新增命令不必再改 `cli.py`。
-- 启动器路径（omni-emb 侧）：`omni/scripts/omni_project/omni_project.py` → `omni/scripts/omni_config/omni_config.py`。
-
-### 0.6.0（2026-10-21）
-
-- 新增运维与设备信息命令：
-  - `omni system info`（后端/数据库/Python/pyOCD 版本与设备库统计）；
-  - `omni commander reset|cancel`；
-  - `omni probe jlink-devices`（J-Link 设备库检索，配合 `--jlink-device`）；
-  - `omni device flm-info <file.FLM>`（自动提取 Flash 参数供 `device custom`）；
-  - `omni rtt send --file <path>`（发送文件原始字节）。
-
-### 0.5.0（2026-10-21）
-
-- 新增 `omni monitor`：ELF/符号、监视变量增删改、采样 start/stop/pause/resume、
-  目标内核 run/halt/reset/state、历史读取（`read`，支持 `--follow`）与 CSV 导出。
-- `monitor var add --symbol` 自动解析符号地址/类型；数组必须 `--index`，越界/歧义会拒绝。
-- `SessionRecorder.read_range` 读取前 flush 当前文件，采样进行中即可读到最新样本，
-  支撑 `monitor read --follow`。
-
-### 0.4.0（2026-10-21）
-
-- 新增 **临时挂包**：`omni probe connect <uid> -t <part> --pack <file.pack>`（可重复）。
-  行为对齐 pyOCD `--pack`：只注册到当前后端进程的 `TARGET`，不复制文件、不写设备库，
-  `backend stop/restart` 后失效；同一后端内的后续命令无需重复 `--pack`。
-- 新增 `omni pack` 命令组：`list(show)` / `preview` / `import` / `remove`，复用 GUI
-  「设置 → 芯片管理」的 `/api/packs` 能力。
-- `probe connect` 增加 pyOCD 风格别名：`-t/--target`、`-f/--frequency`（支持 `4m`、
-  `2.5khz`）、`-M/--connect`；`probe target --pack` 可在切换目标时挂包。
-- Pack 生命周期修正：卸载只删除本 Pack 拥有的 `TARGET` 键，内置型号与其它 Pack 的
-  同名型号不被误删；安装清单路径失效时按 filename 从 `packs/` 自愈；`device list`
-  不再把 Pack 芯片误标为“不可烧录”。
-- 新增能力缺口评审：`docs/tech/cli-coverage.md`（pyOCD CLI 与应用端 REST/UI 对照）。
-
-### 0.3.2（2026-10-21）
-
-- `omni project` 的人类可读成功摘要改为 ASCII/英文（`Project configuration generated.`
-  等），避免在 Keil 的 GBK 控制台里显示为乱码；错误前缀也改为 `Error:`。
-- 配套修复 CMSIS `execute`：项目目录改为通过 `$input(1)$` 传递，避免
-  `$ProjectDir$` 在 `run` 中展开为空导致 `--project-dir: expected one argument`。
-- 启动器最低版本提升到 `0.3.2`。
-
-### 0.3.1（2026-10-21）
-
-- 修复 `omni project sync-keil` 的 FatFs 规则：`CONFIG_FATFS` → `CONFIG_FS_FATFS`
-  （当前 omni 框架使用 `FS_FATFS`，旧符号导致 `fatfs_arch.c` 不会同步进 Keil 工程）。
-- 修复 `omni project menuconfig` 在找不到 `menuconfig` 命令时遗留临时
-  `omni-app-*.Kconfig` 的问题。
-- 补充 `FS_FATFS`、`--stop-on-change`、`menuconfig` 清理的离线回归测试。
-
-### 0.3.0（2026-10-21）
-
-- 产品名统一为 **OMNI CLI**；Python 包 `omnilink_cli` → `omni_cli`。
-  发行名 `omni-cli` 和命令 `omni` 不变；开发态调用改为 `python -m omni_cli`。
-- 新增本地命令 `omni project`：
-  - `config`：Kconfig 合并、`omni_config.h`、`bsp_config.h`，可选 MSP / Keil 同步；
-  - `menuconfig`：交互式配置；
-  - `bsp`：独立生成 `bsp_config.h`；
-  - `sync-keil`：按已有 `.config` 同步 Keil 工程，默认全部 `*.uvprojx`。
-- 工程配置逻辑从 `omni-emb/omni/scripts` 重新实现到 CLI；旧脚本保留作参考/备份，
-  不再被 CLI 调用。
-- 新增 `kconfiglib` 依赖（`config` / `menuconfig`）；`bsp` / `sync-keil` 不需要它。
-- 新增 `omni-emb/omni/scripts/omni_project/omni_project.py` 薄启动器，供 Keil/CMSIS 构建钩子调用。
-
-### 0.2.3（2026-10-20）
-
-- 修复 `rtt read --since <过期游标> --json` 的 stdout 被中文警告污染、无法被
-  `ConvertFrom-Json` 解析的问题：`--json` 模式不再向 stderr 输出 `session_reset`/`lost`
-  警告，改为在 JSON 响应中增加 `warning` 字段；stdout 始终是纯 JSON/JSONL，人类可读模式
-  的警告仍在 stderr。
-- `rtt read --json --out FILE` 不再输出“已追加写入”stderr 提示，避免合并捕获时污染 JSON。
-
-### 0.2.2（2026-10-20）
-
-- 修复 `flash erase --type chip` 后 `program` 内部校验误报 `Verify failed at 0x08000000`：
-  Flash 算法写完后调试口在复位前可能读到陈旧内容。`program` 的内部校验与独立
-  `flash verify` 现在先 `reset_and_halt` 再读取；`erase` / `fill`（Flash）结束也会复位一次。
-- 修复 `flash fill`：导入路径改为 `pyocd.flash.loader`（原 `flash_loader` 不存在）；
-  Flash 填充使用 `chip_erase="sector"`，并校验范围落在单个 region 内。
-- `flash fill --value` 支持 `0x55` 等十六进制写法（仍限制 0-255）。
-- RTT `--since`：`seq` 改为在同一后端进程内跨 `rtt start` 单调递增（只清缓存、不重置编号），
-  旧会话的 `next_seq` 可继续作为游标；后端重启后才从 1 开始，并返回 `session_reset` 提示，
-  不再静默返回 0 字节。
-- `probe list` 新增 `--refresh`；文档说明其状态来自 1~2s 监控快照，连接权威状态用
-  `probe status`。
-- 文档明确 `flash reset`（默认复位后运行）与 `debug reset`（默认复位并暂停）的默认值相反。
-
-### 0.2.1（2026-10-20）
-
-- Flash 操作前自动停止 RTT 轮询（Flash 算法需要独占 SWD）：修复 RTT 会话运行时全片擦除
-  被 30s 超时掐断、重试排队超时的问题；响应中的 `rtt_stopped` 告知是否自动停止。
-- `flash program` / `erase` 默认 HTTP 超时提高到 **180s**；`verify` / `blank-check` /
-  `read` / `fill` 为 120s（仍可用 `--timeout` 覆盖）。
-- `flash erase --json` 返回 `bytes_erased`，不再返回误导性的 `bytes_written: 0`；
-  各操作只输出本操作有意义的计数字段。
-- 同一探针的 Flash 操作串行化：重复请求立即 409，避免客户端超时后并发擦除/烧录。
-- 修复 `debug halt` 后立即 `debug regs` 的偶发竞态：RTT 轮询与寄存器读取共享 target
-  （现通过调试协调锁串行），且 Zone 的 halt 不再被 RTT 自动 resume 覆盖。
-- 文档修正：`commander exec list` 是 pyOCD 的探针/目标列表，列出 pyOCD 命令应使用
-  `commander exec help`。
-
-### 0.2.0（2026-10-20）
-
-- **新增命令 `omni rtt read`**：读取 SEGGER RTT 上行数据。支持 `--follow`（持续跟踪）、
-  `--duration`、`--out`（原始字节落盘）、`--channel`、`--since`、`--json`（follow 为 JSONL）。
-- `probe connect`：`--target` 改为必填（帮助与 argparse 双重标注）；`--speed` 校验
-  5 kHz ~ 50 MHz 并给出 `Hz/kHz` 单位提示；连接失败回落到 `disconnected`，修正参数后可直接重试。
-- `commander exec`：命令之后出现的已知全局选项（`--uid/--backend-port/--timeout/--managed/--json/--quiet`）
-  自动前移，`--json` 在任意位置均可用。
-- `flash verify --json`：不再返回误导性的 `bytes_written`，改为 `bytes_verified`。
-- `debug regs` / `debug status`：会话失效时返回 `success:false` 与非零退出码；
-  寄存器接口区分“目标运行中（409，提示先 halt）”与“会话失效（503）”。
-- 修复管道/重定向下中文输出 `�`（U+FFFD）：CLI stdout/stderr 显式固定 UTF-8，后端日志同步修复；
-  构建脚本新增源码编码检查与打包后帮助输出校验。
-- 后端配套：RTT 上行环形缓存（REST 与 WebSocket 共用）、探针列表状态快照、
-  connect/set-target/寄存器读取的 HTTP 超时、commander 调试锁有限等待。
-
-### 0.1.0
-
-- 首个版本：`backend` / `probe` / `target` / `flash` / `commander` / `debug` / `device` / `rtt` 基础命令。
+当前版本 **0.74.1**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版安装器只装 CLI，CLI 只使用自己管理的 backend store；`omni backend install` 支持一次传入多个 bundle 路径，同版本较新构建会自动刷新，并在进度与结果中显示安装目录。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
-本仓库可单独克隆使用，也可作为 OMNI Link 的 submodule（`vendor/omni-cli/`）。
+本仓库可单独克隆使用；GUI（OMNI Link / OMNI Bus）不再把它作为 submodule 内置。
 
 ### 方式一：wheel 安装（推荐，日常开发）
+
+本方式会在仓库内创建 `.venv` 并把 `omni` 装进去；只是想在源码上跑一下命令，可直接用
+[方式二](#方式二源码直接运行开发调试零安装)。
 
 在 omni-cli 仓库根执行：
 
@@ -273,8 +50,8 @@ powershell -File scripts\cli-package.ps1
 ```
 
 该脚本会：`uv build --wheel` → `uv pip install` 到仓库 `.venv` → 记录 link 后端目录 → 验证 `omni --version`。
-后端目录按以下顺序自动探测：`-BackendDir` 参数 → `OMNI_BACKEND_DIR` → submodule 布局
-（`<omni-link>/vendor/omni-backend/link`）→ 同级 `omni-backend/link` → 旧布局 `omni-link\python`。
+后端目录按以下顺序自动探测：`-BackendDir` 参数 → `OMNI_BACKEND_DIR` → 本仓
+`vendor/omni-backend/link` → 同级 `omni-backend/link` → 旧布局 `omni-link\python`。
 
 安装后 `omni` 位于 `.venv\Scripts\omni.exe`，激活 venv 后可直接使用：
 
@@ -283,9 +60,9 @@ omni --version
 omni -h
 ```
 
-> `omni config generate` / `menuconfig` 依赖 `kconfiglib`，wheel 安装会自动拉取；
-> `menuconfig` 还需要同一环境中的 `menuconfig` 命令（`kconfiglib` 会安装它）。
-> `bsp` / `sync-keil` 不依赖 `kconfiglib`。
+> `omni build` 需要本机的 CMake、Ninja 与目标编译器；`omni build -t menuconfig`
+> 使用 omni-embedded 随仓的 `kconfiglib`/`menuconfig`，运行 CMake 的 Python
+> 在 Windows 上还需要 `windows-curses`（`pip install windows-curses`）。
 
 可用参数：
 
@@ -295,14 +72,27 @@ omni -h
 | `-StartBackend` | 安装后顺带启动常驻后端 |
 | `-BackendDir` | 显式指定 omni-link 的 `python/` 目录 |
 
-### 方式二：源码直接运行（开发调试）
+### 方式二：源码直接运行（开发调试，零安装）
+
+`.venv` 只有跑过方式一（`cli-package.ps1`）之后才存在；没装也能直接跑源码，
+在仓库根用系统 Python 即可：
 
 ```powershell
 cd D:\workspace\embedded\omni-cli
-& ".venv\Scripts\python.exe" -m omni_cli probe list
+
+python -m omni_cli -v           # 版本
+python -m omni_cli -h           # 分组帮助
+python -m omni_cli probe list   # 需要后端；未启动时提示「未找到正在运行的后端」属预期
 ```
 
-源码态无需安装，改完代码立即生效；缺点是每次要带解释器和 `-m`（或先 `pip install -e .`）。
+> 已按方式一建好 venv 的话，把 `python` 换成 `& ".\.venv\Scripts\python.exe"` 同样成立。
+> 直接用 `& ".venv\Scripts\python.exe"` 而 `.venv` 不存在时，PowerShell 会报
+> `&: 无法加载模块 '.venv'` —— 这不是命令本身的问题，改用上面的系统 `python` 即可。
+
+- 必须在仓库根执行：`-m` 从当前目录加载 `omni_cli` 包，换目录会 `No module named omni_cli`。
+- `probe` / `flash` 等命令仍需要后端；只验证帮助和版本不需要。
+- 本地构建命令需要本机 CMake/Ninja/编译器；CLI 自身的第三方依赖只有 `PyYAML`。
+- 改完源码立即生效，不用重装；只有 `omni.exe` / wheel 产物需要重新构建。
 
 > 两种方式并存：wheel 安装后源码改动需要重跑一次 `cli-package.ps1` 才会生效。
 
@@ -341,14 +131,99 @@ zip 内包含 `omni.exe`、`README.md`、`LICENSE`、`install.ps1`、`uninstall.
   -PfxPath .\certs\omni.pfx -PfxPassword "******" -RequireSigned
 ```
 
-> portable zip 不包含调试后端；`omni config` 可独立使用，`probe/flash/debug/rtt`
-> 需要已安装的 OMNI Link 后端或 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
+> portable zip 不内嵌调试后端；单独发布的 backend bundle 可用
+> `omni backend install <含 manifest 的目录或 zip>` 安装到用户级 store，之后
+> `probe/flash/debug/rtt` 可由 `omni backend start` / `--managed` 独立启动。
+> `omni build`、`boards`、`modules`、`toolchain` 等本地命令始终不需要后端。
+> 开发态仍可用 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`；打包态不查找应用自带的后端。
 
-### 方式四：作为 OMNI Link 的 submodule 集成
+### 与桌面应用的关系
 
-OMNI Link 在构建安装包前调用本仓库的 `scripts/build-exe.ps1`，把 `dist/omni.exe`
-拷到 `python/dist/omni.exe`，由 `extraResources` 打进 `resources/python/omni.exe`
-并由 NSIS 安装脚本加入用户 PATH。CLI 版本由 submodule commit 固定。
+OMNI Link / Bus / Motor 各自带 `vendor/omni-backend` 子模块，只构建自己需要的服务并
+随应用分发；它们不安装、不调用、不读取 OMNI CLI。CLI 由用户单独安装，只使用自己
+通过 `omni backend install` 安装的 bundle。CLI 安装包也不安装任何后端。
+
+## 构建与发布
+
+```powershell
+.\build.ps1                      # 默认：exe + wheel/portable zip + Setup.exe + 四个 backend bundle
+.\build.ps1 -Exe                 # 只构建 dist\omni.exe（仍刷新 backend bundle）
+.\build.ps1 -NoRelease           # 跳过发布包，只出 exe + Setup.exe + backend bundle
+.\build.ps1 -NoInstaller         # 跳过安装包（未装 NSIS 时），仍出 exe 与 backend bundle
+.\build.ps1 -SkipBackends        # 不重建 backend bundle，只构建 CLI（快速迭代用）
+.\build.ps1 -BumpVersion minor   # 先升 CLI 版本再构建（只改 omni_cli/__init__.py）
+.\build.ps1 -Plan                # 只打印将执行的命令，不构建
+```
+
+`build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
+`scripts/cli-release.ps1`（发布包）、`scripts/make-installer.ps1`（NSIS 安装包）
+与 `scripts/build-artifacts.ps1 -BundlesOnly`（backend bundle / offline-backend / 制品清单）。
+
+`build.ps1` 的安装器步骤只打包 CLI 本体，不再要求或嵌入 backend bundle；但每次构建
+（除非显式 `-SkipBackends`）都会从本仓库固定的 `vendor/omni-backend` 子模块重建
+四个 backend bundle，作为独立 zip 发布并刷新 `omni-artifacts.json` / `SHA256SUMS.txt`。
+用户用 `omni backend install <zip>` 安装。
+
+版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
+会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
+`skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。离线 zst 制品版本也在同一文件手工修改：
+`OFFLINE_BACKEND_VERSION`（offline-backend）与 `OFFLINE_TOOLCHAIN_VERSION`（offline-toolchain）。
+
+### 发布制品（CLI 与独立 backend zip）
+
+```powershell
+git submodule update --init --recursive
+.\scripts\build-artifacts.ps1                 # 默认构建 CLI Setup + 四个服务 bundle + offline-backend zst
+.\scripts\build-artifacts.ps1 -Services link,bus
+.\scripts\build-artifacts.ps1 -BumpVersion minor -SkipCli   # 只升版本并重建 bundle/离线包（复用已有 CLI setup）
+```
+
+输出到 `dist\release\`：
+
+```text
+OMNI-CLI-<version>-x64-setup.exe
+bundles\omni-<service>-backend-<version>-win-x64.zip
+omni-offline-backend-<version>-win-x64.zst   # 四服务齐全时按 OFFLINE_BACKEND_VERSION 生成
+omni-offline-toolchain-<version>-win-x64.zst # 可选，build-toolchain-archive.py 产出后自动收录
+omni-artifacts.json          # 版本、协议、文件、SHA-256
+SHA256SUMS.txt
+```
+
+`build-artifacts.ps1` 的版本只读取 `omni_cli/__init__.py` 与各后端 `backend-manifest.ini`，
+默认不递增；`-BumpVersion patch|minor|major` 仅递增 CLI 的 `__version__`（仍需同步
+changelog/README/skill）。四服务 bundle 齐全时，脚本最后调用
+`scripts/build-offline-backend.py` 生成/覆盖 `omni-offline-backend-<version>-win-x64.zst`，
+版本取 `omni_cli/__init__.py` 的 `OFFLINE_BACKEND_VERSION`（不再按内容自动复用或递增）；
+`scripts/build-toolchain-archive.py` 同样默认取 `OFFLINE_TOOLCHAIN_VERSION`，两者都可用各自的
+`--version` 临时覆盖。`-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；
+`-SkipOfflineBackend` 可显式跳过。
+
+`omni-cli/vendor/omni-backend` 是 CLI 自己构建 bundle 的源码固定来源；各桌面应用
+各自固定自己的 backend 子模块并构建所需服务，不读取这里的 CLI 制品，也不共用
+CLI store。
+
+ESP 服务 bundle 还会按 backend 的构建脚本收集 OpenOCD、Xtensa GDB 和 esptool
+sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
+`OMNI_OPENOCD`、`OMNI_GDB`、`OMNI_ESPTOOL_SITE_PACKAGES` 显式指向已安装的工具。
+
+安装包行为：
+
+- 按用户安装到 `%LOCALAPPDATA%\Programs\OMNI CLI\bin`，无需管理员；
+- 自动把该目录加入用户 PATH，卸载时移除；
+- 安装器只安装 CLI 本体，不内嵌、不安装任何 backend，也不写 `OMNI_BACKEND_HOME`；
+  这是给用户单独安装的独立工具。装好后用 `omni backend install <zip|zst>` 安装自己的
+  backend（也支持离线 zst）；
+- 离线全量包 `omni-offline-backend-*.zst` 与 `omni backend install` 继续保留；
+  toolchain 归档独立可选，不并入 CLI 安装包；
+- 在开始菜单创建「OMNI CLI Shell」：打开即是一个已配置好 `omni` 的终端（类似 ESP-IDF
+  Command Prompt），优先在 Windows Terminal 中打开（滚动历史不会被打断），横幅显示
+  CLI 路径与后端状态；
+- 在「应用和功能」里注册卸载项，支持静默安装/卸载（`/S`）；
+- 卸载 CLI 不删除共享 backend store（可先 `omni backend remove` 或用 CLI 命令管理版本）；
+- `makensis` 找不到时自动使用 electron-builder 缓存，也可用 `-NsisPath` 指定。
+
+桌面应用（OMNI Link / Bus / Motor）不再随安装器附带 CLI，也不会替 CLI 登记后端；
+需要 CLI 时由用户用本仓库的安装包或 `scripts/cli-install/install.ps1` 单独安装。
 
 ## 快速开始
 
@@ -373,6 +248,21 @@ omni flash program .\app.hex
 omni backend stop
 ```
 
+ESP32-S3 使用 USB Serial/JTAG 时走独立 `esp` 服务；对外统一用 `probe` / `flash` / `debug`
+（旧的 `omni esp` 命令组已移除）：
+
+```powershell
+omni probe list --refresh
+omni flash program --port COM23 --offset 0x0 .\omni.bin
+omni flash verify --port COM23 --offset 0x0 .\omni.bin
+omni flash read --port COM23 --type range --addr 0x0 --size 256 --out readback.bin
+omni flash reset --port COM23
+```
+
+ESP 通道用 `--port` 或 `--uid` 选择（只有唯一通道时可省略）；`--transport cdc|jtag` 选择
+默认 esptool/CDC 或 USB-JTAG/OpenOCD。ESP 烧录与已打开的串口互斥；`omni flash` 同时服务
+ARM 探针与 ESP，旧的 `omni esp` 命令组已移除。
+
 ## 后端连接的三种模式
 
 | 模式 | 用法 | 适用场景 |
@@ -396,8 +286,9 @@ omni backend stop
 | `--quiet` | 不输出内容，仅设置退出码 |
 | `--timeout SEC` | 后端 HTTP 超时秒数（默认 30；`flash program/erase` 默认 180，`verify/blank-check/read/fill` 默认 120） |
 
-> `omni config` 是本地命令，只使用 `--json` / `--quiet`，**不接受** `--backend-port` /
-> `--managed` / `--timeout`；它另有 `--project-dir` / `--omni-root` / `-b/--board` 等上下文选项。
+> `omni build`、`boards`、`modules`、`toolchain` 等本地命令只使用 `--json` / `--quiet`
+> （`toolchain` 只有 `--json`），**不接受** `--backend-port` / `--managed` / `--timeout`；
+> `build` / `boards` 另有 `--project-dir` / `--omni-root` / `-b/--board` 等上下文选项。
 >
 > ℹ️ `omni commander exec` 的命令参数用 `REMAINDER` 收集。为兼容常见写法，CLI 解析前会把
 > 命令之后出现的**已知全局选项**（`--uid` / `--backend-port` / `--timeout` / `--managed` /
@@ -413,41 +304,198 @@ omni backend stop
 
 ## 命令参考
 
-### `backend` — 后端生命周期（link / bus 两个服务）
+> **行为变更（0.25.0）**：`rtt read` 默认改为**原始字节直写 stdout**（与
+> `serial read` 一致，管道/重定向无损）；按文本解码显示改为显式
+> `--encoding utf-8`。`--json` 的 base64 与 `--out` 落盘不受影响。
 
-OMNI 平台有两个独立后端服务，各自是独立进程、独立登记表：
+
+### `backend` — 后端生命周期与 bundle 管理（link / bus / esp / motor 四个服务）
+
+OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、独立登记表（`esp` 服务
+由统一 `probe` / `flash` / `debug` 路由；`motor` 命令域暂为占位）：
 
 | 服务 | 用途 | 登记表 | 状态目录环境变量 |
 | --- | --- | --- | --- |
 | `link` | 探针 / 烧录 / RTT / 调试 | `%LOCALAPPDATA%\omni-link\backend.json` | `OMNI_STATE_DIR` |
 | `bus` | 串口 / 网络 / Modbus / USB | `%LOCALAPPDATA%\omni-bus\backend.json` | `OMNI_BUS_STATE_DIR` |
+| `esp` | ESP USB Serial/JTAG 烧录与 USB-JTAG 调试 | `%LOCALAPPDATA%\omni-esp\backend.json` | `OMNI_ESP_STATE_DIR` |
+| `motor` | 电机协议 / 控制 / 遥测（CLI 占位） | `%LOCALAPPDATA%\omni-motor\backend.json` | `OMNI_MOTOR_STATE_DIR` |
 
 | 子命令 | 说明 |
 | --- | --- |
-| `start [link\|bus]` | 启动常驻后端 daemon（默认 `link`；已有可达后端则复用，不重复启动） |
-| `stop [link\|bus]` | 停止后端：先走 HTTP 优雅关停；若后端僵死（事件循环被探针操作阻塞）则按端口定位进程树强杀，并等进程真正退出 |
-| `status [link\|bus]` | 查询运行状态（退出码 0=运行中，1=未运行；不带服务名时同时输出另一个服务的汇总） |
+| `start [link\|bus\|esp\|motor]` | 启动常驻后端 daemon（默认 `link`；已有可达后端则复用，不重复启动） |
+| `stop [link\|bus\|esp\|motor]` | 停止后端：先走 HTTP 优雅关停；若后端僵死（事件循环被探针操作阻塞）则按端口定位进程树强杀，并等进程真正退出 |
+| `status [link\|bus\|esp\|motor]` | 查询运行状态（退出码 0=运行中，1=未运行；不带服务名时同时输出其余服务的汇总） |
 | `list` | 横向列出所有服务的运行状态（`--json` 给出 `services` 数组） |
+| `install PATH [PATH ...] [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store，并显示目标目录；可一次传多个 bundle 路径（`--json` 返回 `bundles`）；同版本同哈希幂等，同版本较新构建（`built_at` 更新）自动刷新，更旧或无法比较的构建需 `--force` |
+| `installed [SERVICE] [--verify]` | 列出已安装 bundle（`--json` 含 `bundles` / `issues` / `store`）；`--verify` 重新校验可执行文件哈希 |
+| `resolve [SERVICE] [--protocol N] [--min-version V]` | 选出最高兼容版本；`--json` 返回 `service`、`version`、`protocol`、`executable`、`bundlePath` 等，供应用消费 |
+| `uninstall SERVICE VERSION` | 移除指定版本；该服务有运行中的后端时拒绝，需先 `backend stop` |
 
 ```powershell
 omni backend start              # link
 omni backend start bus          # bus
-omni backend status             # 两个服务各一行
+omni backend status             # 四个服务各一行
 omni backend status --quiet; echo $LASTEXITCODE   # 仅看退出码，适合脚本
 omni backend list --json
 omni backend stop bus
+
+omni backend install .\omni-link-backend-bundle.zip
+omni backend install .\omni-link-backend-bundle.zip .\omni-bus-backend-bundle.zip   # 一次安装多个
+omni backend installed
+omni backend resolve link --protocol 2 --json
 ```
+
+bundle store 位于 Windows `%LOCALAPPDATA%\omni\bundles`（可用 `OMNI_BACKEND_HOME` 覆盖），
+布局为 `<store>/<service>/<version>/`。CLI 启动 backend 时的优先级：
+显式 `OMNI_BACKEND_EXE`/`OMNI_BACKEND_DIR` → 非 frozen 源码态的 `server.py` →
+CLI store 中最高版本 bundle；找不到就提示 `omni backend install <zip>`。
+CLI 不查找桌面应用自带的后端，桌面应用也不读取 CLI store。
+同版本较旧或无法比较的构建不会被静默覆盖（需 `--force`）；删除/升级前先检查运行中的服务。
+
+link 后端会把用户设备库、Pack、FLM 写到可写用户数据目录，而不是共享 bundle 版本目录：
+启动时 CLI/GUI 设置 `OMNI_DATA_DIR`（显式值优先；默认 `<link 状态目录>\data`，
+例如 `%LOCALAPPDATA%\omni-link\data`）。`install` 的目录来源若带有旧 GUI 的
+`packs/`、`flm/`、`user-devices.xml`，会把这些数据不覆盖地迁入用户目录，并且不会复制进
+bundle store。zip 安装包不携带用户数据。
 
 `stop` 不依赖运行时记录：即使后端由手动 `python server.py` 或 Electron 主进程拉起，
 也能按端口找到并停止，确保 J-Link 等探针句柄被释放。若优雅关停的清理被探针操作卡住，
 后端自身的关停看门狗（后端仓库 `common/omni_service.py`，宽限 10s）会兜底强制退出。
 
-`--service link|bus` 可覆盖单条命令连哪个后端：默认按命令组推断——`serial` / `net` /
-`modbus` / `usb` 走 `bus`，其余走 `link`。`* status` 这类只查询的命令不接受 `--managed`
-（临时后端没有会话，查到的永远是空状态）。
+`serial` / `net` / `usb` 固定走 `bus`；`probe` / `flash` / `debug` 等统一命令按目标设备
+自动路由 `link` 或 `esp`，也可用 `--service esp` 显式限定，并用 `--uid` 或 ESP 的 `--port`
+选择通道；`system` 是跨服务查询，可用 `--service link|bus|esp|motor` 选择。`--service`
+与命令支持的服务不匹配会在联网前以退出码 2 拒绝。`* status` 这类只查询的命令不接受
+`--managed`（临时后端没有会话，查到的永远是空状态）。
 
-启动失败时会打印后端 stderr 末尾（例如缺 `pymodbus`），并提示安装对应 GUI 或设置
-`OMNI_BUS_STATE_DIR`；装了 GUI 的机器会自动复用其 `resources/python/` 里的后端。
+启动失败时会打印后端 stderr 末尾（例如缺 `pymodbus`）；只有 CLI 的机器可安装对应
+backend bundle，旧安装仍会回退复用 GUI 的 `resources/python/` 里的后端。
+
+### `serial` — 串口收发（bus 服务）
+
+| 子命令 | 说明 |
+| --- | --- |
+| `ports` | 枚举主机串口（COM 口），含 VID:PID 与厂商 |
+| `open` | 打开串口：`--port` 必填；`--baud/--bytesize/--parity/--stopbits/--flow/--rts/--dtr` 配置线路参数；`--id` 指定连接实例（默认 `cli`，多口并行各自指定） |
+| `send` | 发送数据：`--text`（默认补换行，`--no-newline` 关闭）/ `--hex` / `--file` 三选一 |
+| `read` | 读取接收缓冲：默认原始字节直写 stdout；`--since` 游标续读、`--latest` 只看从现在开始的新数据、`--wait MS` 同步等读（AT 命令式）、`--follow` 持续跟踪、`--encoding` 解码显示、`--hex` 十六进制转储、`--out FILE` 落盘、`--json` base64 无损 |
+| `status` | 串口开合状态 + 接收缓冲统计（oldest_seq / next_seq / dropped） |
+| `close` | 关闭串口；接收缓存保留，仍可 `read` 回看 |
+| `clear` | 清空接收缓冲：后端丢弃已缓存数据（释放 1 MiB 环形缓存），seq 不重置；本地游标同步推进到 `next_seq` |
+| `update` | 在线更新参数（`--baud / --rts / --no-rts / --dtr / --no-dtr`），无需关闭重开 |
+| `record start/stop/status` | **后端侧录制**：`--out PATH` 落盘。与 `read --out` 的区别是录在后端——关掉终端仍继续，且不受客户端卡顿影响 |
+| `auto-send start/stop/update` | 定时循环发送（`--hex` + `--interval MS`），后端持有定时器，`stop` 返回发送/失败计数 |
+
+```powershell
+omni serial ports
+omni serial open --port COM3 --baud 115200
+omni serial send --text "AT+GMR"
+omni serial read --wait 500                 # 等 500ms 内到达的响应
+omni serial read --latest                   # 只看从现在开始的新数据（不重放历史）
+omni serial read --follow --out rx.bin      # 持续接收并落盘
+omni serial clear                           # 丢掉已缓存日志，释放后端环形缓存
+omni serial close
+```
+
+数据链路与 GUI 串口页共用同一后端实例与接收环形缓存（1 MiB，溢出丢最旧整批并经
+`lost` 告知）；seq 游标跨串口重开单调递增，多客户端（GUI + CLI）互不影响。
+CLI 收不到数据时先确认：对端已在发送、波特率/校验位匹配、`serial status` 里
+`buffered_bytes` 在增长。
+
+缓冲被大量日志灌满后，`read` 会从最旧可用数据开始返回（`lost` 警告），容易把旧日志
+误当成刚收到的内容：用 `read --latest` 只看新数据，或先 `serial clear` 彻底清空。
+`clear` 需要 bus 后端 ≥ 0.4.0；旧后端会降级为只推进本地游标并提示缓存未释放。
+
+### `net` — 网络调试（bus 服务）
+
+| 子命令 | 说明 |
+| --- | --- |
+| `interfaces` | 枚举本机 IPv4 地址与主机名 |
+| `tcp-server start/stop/status` | 本机监听；`status` 列出已连客户端（id / 对端地址 / 收发字节） |
+| `tcp-server send` | 向客户端发送（`--target ID` 可重复，缺省广播） |
+| `tcp-server kick/echo` | 断开指定客户端 / 开-关服务端回显 |
+| `tcp-client connect/disconnect/status/send` | 主动连接远端服务器并收发 |
+| `udp start/stop/status/send/echo` | 绑定本地端口收发、向目标地址发数据报、开-关回声 |
+| `read` | 读取接收缓冲：`--kind tcp-server\|tcp-client\|udp`、`--peer host:port` 过滤、`--since` 游标、`--wait MS` 同步等读、`--follow`、`--hex`、`--out`、`--json` |
+| `ping` | ICMP ping：`-n` 次数、`-i` 间隔、`-W` 超时、`-s` 包长；`--last` 查最近一次汇总（时延 min/avg/max、丢包率） |
+| `tftp server-start/server-stop/server-status/server-files` | TFTP 服务器：给设备提供文件下载/上传（板子固件、配置文件） |
+| `tftp get/put` | TFTP 客户端：从设备侧服务器取文件 / 传文件过去；`--max-wait` 控制等待上限，完成后报真实字节数 |
+| `tcp-server\|tcp-client\|udp auto-send start/stop` | 定时循环发送（后端定时器，`stop` 返回发送/失败计数） |
+
+```powershell
+omni net interfaces
+omni net ping 192.168.1.100 -n 4
+omni net tcp-client connect --host 192.168.1.100 --port 6000
+omni net tcp-client send --text "hello" && omni net read --kind tcp-client --wait 500 --hex
+omni net read --kind tcp-server --peer 192.168.1.101:52036 --follow
+omni net udp start --port 5000 && omni net read --kind udp --wait 500
+
+# 给设备传文件（板子作 TFTP 服务器）
+omni net tftp get --host 192.168.1.100 --remote fw.bin --local D:\\tmp\\fw.bin
+# 板子从本机取文件（本机作 TFTP 服务器）
+omni net tftp server-start --root D:\\share
+omni net tftp server-files
+
+# 定时循环发送（后端持有定时器，关掉终端仍继续）
+omni net tcp-client auto-send start --hex A1B2 --interval 100
+omni net tcp-client auto-send stop        # 返回发送/失败计数
+```
+
+**游标记忆**：`read` 默认续读上次位置（记录在 `<服务状态目录>/.read_cursor.json`），
+所以「发一条、收一条」不会重放历史；首次读从最旧数据开始；`--since 0` 显式要求
+从头读，`--since N` 覆盖记录。`rtt` / `serial` / `net` 三个流式命令共用这一行为。
+
+### `usb` — USB 设备、请求与抓包（bus 服务）
+
+| 子命令 | 说明 |
+| --- | --- |
+| `list` | 列出 VID:PID、描述、驱动、所属 USBPcap hub 与动态 USB 地址；`--all` 按 hub 显示树形视图，`--json` 用 `captureAddresses` 数组返回地址 |
+| `capture start/stop/status` | 启停 USBPcap 实时抓包并查看统计；USBPcap 1.5.4 起普通用户可直接抓，USBPcapCMD 报 access denied 时再从管理员终端重启 bus 后端 |
+| `capture transfers/detail/devices` | 跟踪传输、查看单条详情、查看抓包重建的描述符设备树 |
+| `desc` / `winusb` / `dfu` / `hid` / `cdc` / `test` | 解析与生成描述符（BOS / MS OS 2.0 含人读摘要）、通过对应驱动收发、运行 USB 回归用例 |
+
+「USB 地址」采用 `bus.device` 格式，例如 `2.47`。bus 后端 0.3.0+ 直接读取 Windows hub，
+不需要启动抓包；查询失败或使用旧后端时，CLI 回退到正在运行的实时抓包描述符映射。
+同一 hub 上有多个相同 VID/PID 且没有可匹配的 USB 序列号时，回退结果显示逗号分隔的候选地址。
+
+USB 请求与回归用例（bus ≥ 0.5.0）：
+
+- `usb hid list/open` 支持 `--interface` / `--usage-page` / `--usage` / `--collection`
+  （复合设备按 `mi_XX`、`colXX` 选接口/集合）；`usb cdc list` 显示接口号。
+- `usb hid read` 默认走**一次往返批量读**（`/read-batch`），`--count N` 打印速率汇总
+  （≤20 份仍逐份 hexdump）；`--follow --duration S` 连续读，`--json` 时逐行输出 JSONL，
+  `--out` 追加原始字节。旧 bus 没有该路由时自动回退逐报告读取。
+- `usb cdc stress` 做批量写读回环压测（`--size` / `--count` / `--pattern` / `--seed`），
+  输出吞吐与不一致次数。
+- `usb test list` 列出内置用例（`enumeration` / `msc-flow` / `cdc-echo` /
+  `cdc-throughput` / `hid-report-rate`），`usb test run --case NAME --set K=V` 直接执行；
+  自定义用例格式用 `usb test list --schema`。
+- `usb capture transfers --from-time/--to-time` 按时间区间过滤：支持 ISO、epoch 秒和
+  相对秒（`1.5s` / `500ms` / `2m`，以抓包里最早一条传输为基准）。
+- `usb capture start` 回显实际选中的 root hub；`capture stop` 在零流量时提示换 hub、
+  先 start 再插拔，或 `capture bind` 固定 hub。
+- `usb dfu`（bus ≥ 0.6.0）通过 WinUSB 自动绑定（固件带 MS OS 2.0 描述符，无需自研驱动）：
+  `list` 列出 omni DFU 设备，`open` 打开会话（自动选择 DFU 接口），`status` 读取协议/传输大小/布局与
+  GETSTATUS，`download`/`upload` 读写二进制，`leave` 发送零长度 DNLOAD manifest，`detach` 在
+  runtime 模式下切到 DFU 模式并关闭会话。runtime 正常模式 PID `0x001A`，重新枚举为 DFU 模式后
+  PID `0x001E`；`usbd_dfu` 为 `0x0018`。`usbd_dfu_mal` 的 `0483:DF11` 继续使用 ST 官方驱动和
+  STM32CubeProgrammer。
+
+```powershell
+omni usb list
+omni usb capture start --devices 47
+omni usb capture transfers --follow --bus 2 --device 47
+omni usb capture transfers --from-time 1.5s --to-time 2m
+omni usb hid read --count 1000
+omni usb cdc stress --size 4096 --count 500
+omni usb test run --case enumeration --set pcap=captures\enum.pcap
+omni usb dfu list
+omni usb dfu open --id dfu --pid 0x0018
+omni usb dfu status --id dfu
+omni usb dfu download --id dfu --address 0x08020000 --file app.bin
+omni usb dfu upload --id dfu --address 0x08020000 --length 4096 --out readback.bin
+```
 
 ### `system` — 系统信息
 
@@ -460,50 +508,28 @@ omni system info
 omni system info --json
 ```
 
-### `config` — 工程配置（本地命令）
+### 配置与导出（`omni build` 的 CMake target）
 
-不经过后端，也不需要探针；直接在本地读取 omni 框架的 `Kconfig` / `soc` / `boards`
-并生成工程配置。实现在 `omni_cli.config`，不调用 omni-emb 的旧脚本。
-
-| 子命令 | 说明 |
-| --- | --- |
-| `generate`（默认） | Kconfig 合并 + `omni_config.h` + `bsp_config.h`；可选 `--msp` / `--sync-keil` |
-| `menuconfig` | 打开交互式 menuconfig，保存后更新头文件 |
-| `bsp` | 独立生成 `bsp_config.h`（默认自动发现链接 map） |
-| `sync-keil` | 按已有 `.config` 同步 Keil 工程；**默认全部 `*.uvprojx`** |
-
-上下文选项（各子命令通用）：`--project-dir PATH`、`--omni-root PATH`、`-b/--board BOARD`。
-不传时自动从当前目录向上查找工程根和 `omni/` 根；多目标工程必须显式 `-b/--board`。
+`omni config generate|bsp|menuconfig|sync-keil` 已移除；旧调用会提示迁移目标并以退出码 2 结束。
+配置、`omni_config.h` 与 devicetree 生成物都由 `omni build` 的 CMake configure 产出，
+CLI 不再维护第二套生成器。
 
 ```powershell
-cd D:\workspace\embedded\omni-emb\examples\basic\template
-
-omni config generate --board stm32f407ig
-omni config generate --board stm32f407ig --msp
-omni config generate --board stm32f407ig --sync-keil
-omni config generate --board stm32f407ig --sync-keil --stop-on-change
-omni config bsp --board stm32f407ig
-omni config bsp --board stm32f407ig --map Listings\stm32f407\omni.map
-omni config sync-keil
-omni config menuconfig --board stm32f407ig
+cd D:\workspace\embedded\omni-embedded
+omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
+omni build -b stm32f407ig --project-dir examples\basic\template -t export
+omni build -b stm32f407ig --project-dir examples\basic\template -t menuconfig
 ```
 
-> `--sync-keil` / `sync-keil` 默认同步工程目录下**全部** `*.uvprojx`，与旧
-> `omni_config.py --sync-uvprojx` 一致。只有需要收窄时才加 `--uvprojx FILE`（可重复）。
->
-> `--stop-on-change`：任意 `.uvprojx` 有变化时返回退出码 **2**，提示重新加载/构建；
-> 没有变化返回 0。
->
-> `menuconfig` 需要交互式终端；Windows 下会打开独立控制台窗口。不要在 CI 管道中使用。
-
-Keil/CMSIS 构建钩子建议通过 omni-emb 的薄启动器调用，而不是直接写 `omni`：
-
-```text
-python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407ig --sync-keil
-```
-
-启动器只负责定位 CLI、校验最低版本（0.7.0）和转发参数；可用 `OMNI_CLI` 指定
-`omni.exe` 路径。
+- 只刷新配置：`omni build ... --configure-only`（等价的旧命令是 `omni config generate`）。
+- Keil/cbuild 导出：`-t export`（等价旧 `sync-keil`；产物由 omni-embedded 的 `export` target 生成）。
+- 交互配置：`-t menuconfig` 触发 omni-embedded 的 CMake `menuconfig` target。菜单中实际改动的
+  可配置符号，原来写在 `prj.conf` 的会就地更新；其余合并到
+  `boards/<board>/board.conf` 的受管块（无 prompt 的派生符号不写回）。退出后 CLI 重新
+  configure，头文件与 CMake cache 同步更新。
+- `menuconfig` 需要交互式终端；Windows 下打开独立控制台窗口。`--json`、`--quiet` 与
+  CI/非交互终端会被明确拒绝并返回 2；CI 直接修改 `prj.conf` / `<board>_defconfig` 后构建。
+  工程没有提供 `menuconfig` target 时 CLI 会报明确错误。
 
 ### `build` — 配置并构建（本地命令）
 
@@ -513,12 +539,16 @@ python ../../../omni/scripts/omni_config/omni_config.py config --board stm32f407
 | 选项 | 说明 |
 | --- | --- |
 | `-b/--board` | 板级目标（多板工程必填） |
-| `-c/--compiler` | `ac6`（默认）/ `gcc` / `clang` / `ac5`；ac6 / gcc / clang 提供工具链文件 |
+| `-c/--compiler` | `ac6`（默认）/ `gcc` / `clang` / `ac5` / `xtensa`；ac6 / gcc / clang / xtensa 提供工具链文件（xtensa 需要 `OMNI_XTENSA_GCC` 或 `IDF_TOOLS_PATH`） |
 | `--build-type` | `Debug`（默认）/ `Release` |
 | `--cmake` | 强制重新执行 CMake 配置（默认已有构建目录时跳过） |
 | `--clean` | 先删除该上下文的构建目录 |
 | `--configure-only` | 只配置，不编译 |
-| `-t/--target T` | `size` / `clean` / `flash` / `run` / 或任意 cmake 目标 |
+| `-t/--target T` | `size` / `clean` / `flash` / `run` / `rom-report` / `ram-report` / `footprint` / `stack-report` / `export` / `menuconfig` / 任意 cmake 目标 |
+| `--stack-size BYTES` | 栈分析：覆盖主栈容量（默认从 link map / 内存区域读取） |
+| `--stack-root NAME` | 栈分析：追加根函数，可重复（用于没按 `*Thread`/`*Task` 命名的任务/回调） |
+| `--stack-task NAME=BYTES` | 栈分析：给任务入口指定栈容量，可重复 |
+| `--stack-top N` | 栈分析：函数帧显示条数（默认 20） |
 | `-o/--cmake-arg ARG` | 额外 cmake 参数（写成 `--cmake-arg=-DFOO=1`，可重复） |
 | `--runner-arg ARG` | 传给 runner（`omni flash program`）的参数，可重复 |
 | `-j/--jobs N` | 并行任务数 |
@@ -532,44 +562,108 @@ cd D:\workspace\embedded\omni-emb
 omni build -b stm32f407ig --project-dir examples\basic\template
 omni build -b stm32f407ig --project-dir examples\basic\template --clean
 omni build -b stm32f407ig --project-dir examples\basic\template --configure-only
-omni build -b stm32f407ig --project-dir examples\basic\template --json
+omni build -b stm32f407ig --project-dir examples\basic\template -t size
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report,rom-report
+omni build -b stm32f407ig --project-dir examples\basic\template -t stack-report --json
 ```
+
+`-t size` 会先构建再跑工程的 size 工具（GCC/CLANG 是 `arm-none-eabi-size` / `llvm-size`，
+AC6/AC5 是 `fromelf`），随后同样打印内存区域进度条。目标名由 configure 生成的
+`build.ninja` 解析（`omni-size-<CMake 可执行目标>`），不要求可执行目标名等于工程目录名。
 
 输出分三段（日志本身仍是实时逐行转发）：
 
 ```text
-› omni build  template
-  board   stm32f407ig · ac6 · Debug
+omni build  template
+  board   stm32f407ig / ac6 / Debug
   build   build\stm32f407ig\AC6\Debug
 
-› configure  cmake -S . -B .\build\stm32f407ig\AC6\Debug -G Ninja
+configure  cmake -S . -B .\build\stm32f407ig\AC6\Debug -G Ninja
 ...
-› build  cmake --build .\build\stm32f407ig\AC6\Debug
+build      cmake --build .\build\stm32f407ig\AC6\Debug
 
-✓ 构建完成  129 步 · 1.2s
-  size          Code=6138  RO-data=582  RW-data=12  ZI-data=1652
-  omni.axf      ...\omni.axf
-  log           ...\build.log
+构建完成  129 步  1.2s
+  FLASH  [#...................]  6544 B /   1 MB   0.62%
+  RAM    [#...................]  1064 B / 128 KB   0.81%
+  size          Code=5946  RO-data=582  RW-data=12  ZI-data=1052
+  omni.axf ...\omni.axf
+  log      ...\build.log
 ```
+
+结尾的内存区域行按链接脚本里的区域算（GCC/CLANG 用 `--print-memory-usage`、
+AC6/AC5 用 armlink map），`[#...]` 是 20 格的占用条，右侧是「已用 / 上限 / 百分比」。
+`size` 行仍是段级细账（AC6/AC5 是 `Code=`/`RO-data=`/…，GCC/CLANG 是 `text=`/`data=`/`bss=`）；
+`--json` 里对应 `memory_regions` 字段。链接器自带的 `Memory region ...` 原始块不再逐行转发
+（原文在 `build.log`）。
 
 失败时只给结论，不再重打日志：
 
 ```text
-✗ 构建失败（exit 1）  15 个目标 · 12.3s
+构建失败（exit 1）  15 个目标  12.3s
   首个错误  modules\cmsis-rtx\Include\rtx_def.h:32:10: fatal error: 'RTX_Config.h' file not found
   完整日志  build\stm32f407ig\AC6\Debug\build.log
 ```
 
 原始日志（无 ANSI 转义）始终写到 `<build-dir>/build.log`，`--json` 里也有
-`log`、`first_error`、`failed_targets` 等字段。
+`log`、`first_error`、`failed_targets`、`memory_regions` 等字段。
+
+#### 构建期栈分析（`-t stack-report`）
+
+构建成功后按**根**（`main` / 中断向量 / `*Thread`、`*Task`）打印最坏栈深度、调用链，
+以及和主栈容量的百分比：
+
+```text
+栈分析  omni.axf（ac6，armlink-callgraph）
+  主栈容量  1 KB （内存区域 ARM_LIB_STACK）
+  主栈  368 B / 1 KB  35.9%   main → app_main → osThreadNew → ...
+  中断  SysTick_Handler  72 B / 1 KB  7.0%
+  任务  led_thread  192 B / 256 B  75.0%
+  函数
+      16 B  main
+      ...
+  未知
+    12 个函数栈大小未知（汇编/无法分析）
+  说明  AC6 数据来自 armlink --callgraph，属于静态上界；未含异常帧和中断嵌套。
+```
+
+`omni build` 会自动给当前构建目录注入分析开关：
+
+| 编译器 | 开关 | 结果 |
+| --- | --- | --- |
+| AC6 | 链接加 `--callgraph` | `omni.htm`，含每个函数的 `Max Depth` / `Call Chain` |
+| GCC | `-fcallgraph-info=su -fstack-usage` | `*.ci` 调用图，CLI 自己算最长路径 |
+| clang | `-fstack-usage` | `*.su` 函数帧，没有调用图 |
+
+GCC 侧要求编译器支持 `-fcallgraph-info=su`（Arm GNU Toolchain 13.3 实测）；AC6 要求
+armlink 支持 `--callgraph`（Arm Compiler 6.23 实测）。不支持时命令会在编译/链接阶段
+报错，不会静默降级。
+
+开关写入当前构建目录的 CMake 缓存，**首次开启可能触发重编译/重链接**；之后增量构建
+不受影响。想彻底关掉时用 `--clean` 重建。分析产物（`omni.htm`、`*.ci`）必须比镜像/
+对象新；旧产物会被拒绝，用 `--clean` 重建。
+
+选项：
+
+- `--stack-size BYTES`：覆盖主栈容量（map/内存区域里找不到时）；
+- `--stack-root NAME`：追加根函数，可重复；用于没按 `*Thread`/`*Task` 命名的任务或回调；
+- `--stack-task NAME=BYTES`：给任务入口配容量，可重复；
+- `--stack-top N`：函数帧显示条数（默认 20）。
+
+可信度：AC6 是静态**上界**（未含异常帧/中断嵌套），GCC 是静态**下界**（函数指针、
+汇编、预编译库未计入），clang 只到函数帧。`--json` 的 `stack` 字段带
+`confidence`（`upper` / `lower` / `partial`）、`main`、`roots`、`functions`、`unknown`。
+栈分析失败不会掩盖构建结果：构建成功但分析失败时退出码非零，并提示缺失的产物。
 
 ### `toolchain` — 工具解析（本地命令）
 
-显示 cmake / ninja / clang / arm-none-eabi-gcc / cbuild 的最终路径与来源：
+显示 cmake / ninja / clang / arm-none-eabi-gcc / xtensa-esp32s3-elf-gcc（含 size/objcopy）/
+esptool / cbuild 的最终路径与来源：
 
 - `env`：`OMNI_TOOLS_DIR`
 - `shared`：`OMNI_TOOLCHAIN_HOME`（默认 `%LOCALAPPDATA%\OMNI\toolchains`）
 - `app`：安装目录 `tools/`（源码态是仓库根的 `tools/`）
+- `idf`：`IDF_TOOLS_PATH` 下的 ESP-IDF 工具（Xtensa GCC、esptool；同一目录有多个版本时选最新）
 - `system`：用户系统 `PATH`
 
 安装包不再自带工具链；以上目录都是可选的，不存在就直接跳过。
@@ -583,6 +677,12 @@ omni toolchain --json
 安装目录 `tools/` → 系统 `PATH`。多个工具目录会一起前插 PATH；同一版本只让
 最高优先级的目录导出 CMSIS-Toolbox 需要的 `CLANG_TOOLCHAIN_x_y_z` /
 `GCC_TOOLCHAIN_x_y_z`。
+
+Xtensa 工具链单独从 ESP-IDF 环境解析：`OMNI_XTENSA_GCC`（可执行文件或 bin 目录）→
+`IDF_TOOLS_PATH/tools/xtensa-esp-elf/<version>/xtensa-esp-elf/bin`（按 `esp-<major>.<minor>.<patch>`
+选最新版本，例如 15.2.0 而不是旧的 14.2.0）→ `PATH`。`esptool`：`OMNI_ESPTOOL` →
+`IDF_TOOLS_PATH/python_env/*/Scripts/esptool.exe`（选最新 env）→ `PATH`。`xtensa-esp32s3-elf-size`
+与 `-objcopy` 从选中的 GCC 同目录派生。
 
 ### `boards` — 板定义（本地命令）
 
@@ -741,7 +841,36 @@ omni pack remove Geehy.G32F020_DFP -y
 > ℹ️ 临时挂包请用 `probe connect --pack`；它不会出现在 `pack list` / `device list`，
 > 重启后端后自动消失。
 
-### `flash` — 烧录 / 擦除 / 校验 / 回读
+### ESP32-S3 USB Serial/JTAG — 统一 probe / flash / debug
+
+ESP32-S3 通道由 `omni probe list` 统一列出；烧录/校验/擦除/回读用统一 `omni flash`
+（`--port` 或 `--uid` 选择，默认 CDC/esptool，`--transport jtag` 走 USB-JTAG/OpenOCD）；
+调试用 `omni debug`（需常驻 esp 后端，先 `omni backend start esp`，不支持 `--managed`）。
+
+```powershell
+omni probe list --refresh
+omni flash program --port COM23 --offset 0x0 .\omni.bin    # 默认 CDC/esptool
+omni flash program --port COM23 --transport jtag --offset 0x0 .\omni.bin
+omni flash verify --port COM23 --offset 0x0 .\omni.bin
+omni flash erase --port COM23 --type range --addr 0x10000 --size 4096
+omni flash read --port COM23 --type range --addr 0x0 --size 256 --out readback.bin
+omni flash reset --port COM23
+omni debug elf load .\build\...\omni.elf
+omni debug bp add --file main.c --line 53
+omni debug run
+omni debug stop --run
+```
+
+ESP 的 `--chip`/`--flash-mode`/`--flash-freq`/`--flash-size`/`--offset` 由统一 `flash` 接受；
+USB-JTAG 的独立 `verify`/`erase`/`read` 暂未实现（`program`（含 verify）与 `reset` 可用），
+这些操作用默认 CDC/esptool。ESP 烧录与 bus 串口共用 COM 租约；串口被占用时后端返回 409，
+关闭占用后重试。
+
+### `flash` — Flash 烧录 / 擦除 / 校验 / 回读（ARM 探针 + ESP）
+
+统一 `flash` 同时服务 ARM 调试探针与 ESP USB Serial/JTAG；ARM 用 `--uid` 选择探针，
+ESP 用 `--uid` 或 `--port` 选择，ESP 默认 `--transport cdc`（esptool），`--transport jtag`
+走 USB-JTAG/OpenOCD。旧的独立 `omni esp` 命令组已移除。
 
 除 `--uid` 外，各子命令：
 
@@ -795,7 +924,7 @@ omni flash reset --no-run
 > 保证后续 `blank-check` / `read` 读到真实内容。
 >
 > ℹ️ **reset 默认值差异**：`flash reset` 默认复位后**运行**（`--no-run` 才暂停）；
-> `debug reset` 默认复位并**暂停**（`--mode run` 才运行）。
+> `debug reset` **默认复位并暂停**（`--mode run` 才运行）。
 
 ### `file` — 固件文件工具
 
@@ -846,10 +975,12 @@ omni tool map .\omni.map --top 20 --json
 omni commander exec help                     # 列出 pyOCD 全部命令
 omni commander exec help read32              # 查看某命令用法
 omni commander exec read32 0x080000C0 4
+omni commander exec read32 0x40021000 64     # 一次读一段：长度=字节数（这里是 16 个寄存器）
 omni commander exec reg
 omni commander exec list                     # pyOCD 的探针/目标列表（不是命令列表）
 omni commander shell                         # 进 REPL，连续调试最省事
 omni commander shell --command "status; reg"
+omni commander exec run_batch .\regs.txt     # 按文件批量执行（一行一条，失败不中断）
 omni commander cancel                         # 取消正在执行的命令
 omni commander reset                          # 目标切换/重连后重置上下文
 ```
@@ -865,6 +996,7 @@ omni commander reset                          # 目标切换/重连后重置上�
 | `status` | 查询目标状态（halted/running + PC） |
 | `halt` | 暂停目标 |
 | `run` | 继续运行（continue） |
+| `stop` | 结束调试会话并释放目标（目前仅 ESP USB-JTAG；`--run` 先恢复运行；不是暂停目标） |
 | `step` | 单步，`--mode into`（默认）/ `over` / `out` |
 | `reset` | 复位，`--mode halt`（默认，复位并暂停）/ `run` / `break-symbol`（复位运行并停在入口符号；与 `flash reset` 默认运行相反） |
 | `run-to-cursor` | 运行到 `--file` + `--line` 后暂停 |
@@ -898,6 +1030,8 @@ omni commander reset                          # 目标切换/重连后重置上�
 | `session list` | 列出已保存的会话配置 |
 | `session save <name>` | 保存会话配置（`--file` 读 JSON 文件，或 `--data` 直接给 JSON） |
 | `session load <name>` / `session del <name>` | 读取 / 删除会话配置 |
+
+> ESP USB-JTAG（esp 服务）：`status/halt/run/stop/step/reset/elf/src/bp/regs/mem/stack/locals/disasm/functions/callgraph/hover/watch` 可用；`step` 仅 `into`，`reset` 仅 `halt`/`run`，`watch set` 仅内存地址，`--managed` 不支持。目标 paused 时 `debug status` 等人读/JSON 输出附带 `debugcause` 与 `debug_reason`（如 `0x20 debug-request`）；`debug run` 遇到陈旧 DI 会自动复位恢复并返回 `recovered: true`（恢复后可能停在原有硬件断点上）。`debug stop` 只关闭调试会话，目标保持当前状态；`--run` 先恢复运行。
 
 `bp del` / `bp enable` / `bp disable` 支持两种定位方式（二选一）：`--address`（hex 或符号）
 或 `--file` + `--line`。符号地址与源码行断点地址常落在**同一函数的不同位置**，命令内部按
@@ -940,6 +1074,42 @@ omni debug session save my-session --file cfg.json  # 保存会话配置
 > ℹ️ `bp clear` 会清空目标上**全部**硬件断点，包括通过 `commander exec break` 直接设置的
 > 断点（二者共用 pyOCD 的断点管理器）。
 
+### `rtos` — RTOS 任务视图
+
+复用后端 `/api/probes/{uid}/zone/rtos`，通过 pyOCD 的 RTOS 插件读取目标上的任务/线程信息。
+读取前目标必须已暂停，且已通过 `omni debug elf load` 加载与固件一致的 ELF。
+
+| 子命令 | 说明 |
+| --- | --- |
+| `status` | 检测 RTOS 类型、目标是否暂停、调度器是否运行、任务数 |
+| `list` | 列出任务：名称 / 状态 / 优先级 / 当前 / 栈指针 / TCB；`--stack` 附加栈剩余 |
+| `show <task>` | 查看单个任务详情（含栈剩余）；可用 `--id 0x...` 按 TCB 地址匹配 |
+| `follow` | 按 `--interval-ms` 采样刷新（默认 500ms；`--count 0` 持续到 Ctrl+C） |
+
+```powershell
+omni debug elf load .\examples\rtos\freertos\Objects\stm32f407\omni.axf
+omni debug reset --mode run
+Start-Sleep -Seconds 1
+omni debug halt
+omni rtos status
+omni rtos list
+omni rtos list --stack
+omni rtos list --json
+omni rtos show LED
+omni rtos list --rtos freertos --filter uart --sort priority
+omni rtos follow --interval-ms 500 --stack --count 10
+```
+
+`state_kind` 把各插件的状态统一成 running / ready / blocked / suspended / terminated /
+handler / unknown，CLI 表格显示对应中文；`state` 与 `state_id` 保留插件原始值。
+`list --stack` 与 `show` 会从 FreeRTOS TCB 的 `pxStack` 向上扫描 0xA5 填充，返回
+`stack.free_bytes`（历史最小剩余栈，即高水位；`truncated` 表示扫描到上限）。其他 RTOS
+暂不支持，字段为 `null`。
+`--json` 下 `count` 是过滤后的数量，`total` 是过滤前总数；`follow --json` 输出 JSONL。
+
+首版自动检测 FreeRTOS / CMSIS-FreeRTOS / RTX5 / ThreadX / Zephyr / Argon；FreeRTOS 与
+CMSIS-FreeRTOS 共用同一插件。任务优先级保留 RTOS 原始数值语义，CLI 不做换算。
+
 ### `monitor` — 变量采样与导出
 
 复用后端 `/api/probes/{uid}/monitor/*`：加载 ELF → 选符号 → 加监视变量 → 采样 → 读取/导出。
@@ -953,7 +1123,7 @@ omni debug session save my-session --file cfg.json  # 保存会话配置
 | `var add --symbol <name> [--index N]` | 按符号添加；数组必须给 `--index` |
 | `var add --name N --address A --type T` | 手工地址添加（`--index` 可用于数组元素） |
 | `var rm <id>` / `var set <id> --value V` | 删除变量 / 写回目标内存 |
-| `start` / `stop` / `pause` / `resume` | 采样控制（`--rate` / `--max-points` / `--transport swd\|rtt`） |
+| `start` / `stop` / `pause` / `resume` | 采样控制（`--rate` / `--max-points` / `--transport swd\|rtt\|rtt_plus`；`swd` 即 HSS，`rtt_plus` 为 RTT+ 配置握手模式） |
 | `device run\|halt\|reset\|state` | 目标内核控制（`reset --no-run` 复位后暂停） |
 | `read` | 读取落盘样本（`--start-ms` / `--end-ms` / `--limit` / `--max-points`） |
 | `read --follow` | 持续跟踪新样本（`--interval` / `--duration`，Ctrl+C 结束） |
@@ -978,6 +1148,11 @@ omni monitor stop
 >
 > ℹ️ 采样数据落盘后 `read/export` 可跨会话读取；后端在读取前会 flush 当前文件，
 > 因此采样进行中也能看到最新样本。
+>
+> ℹ️ SWD（HSS）采样在目标进入 WFI/低功耗时可能一直读到 0；`monitor start --transport swd`
+> 会提示改用 `--transport rtt`（旧 OMNI 帧或 J-Scope RTT 通道；J-Scope 旧模式按通道顺序
+> 添加变量）或 `--transport rtt_plus`（OMNI v1 或 J-Scope
+> `JScope_Data_t`/`JScope_Config` 配置握手），或先 `monitor device halt`。
 
 ### `device` — 设备应用库
 
@@ -1013,6 +1188,7 @@ omni device delete MYCHIP -y
 | --- | --- |
 | `status` | 查询 RTT 会话状态（含上行缓存统计：`buffered_bytes` / `next_seq` / `dropped_bytes`） |
 | `start` | 启动 RTT 会话（`--address` / `--size` 指定控制块搜索范围，`--up-channel` / `--down-channel` 选通道） |
+| `scan` | 扫描目标 RAM 里的 RTT 控制块候选（不启动会话）；多候选时用 `start --address` 选当前固件 |
 | `stop` | 停止 RTT 会话（已缓存的上行数据仍可读取） |
 | `channels` | 列出 up/down 通道 |
 | `read` | **读取上行数据**：一次性读取当前缓存，或 `--follow` 持续跟踪 |
@@ -1042,12 +1218,14 @@ REST 与 CLI 都从这份缓存增量读取，因此：
   `next_seq` 可以继续作为 `--since` 游标；只有**后端重启**后 seq 才从 1 开始，此时旧游标
   会触发 `session_reset: true`，CLI 打警告并从当前最旧数据重读；
 - `--json` 返回 `{seq, channel, data(base64), text, cursor, truncated, lost, session_reset, oldest_seq, next_seq, dropped_bytes}`，
-  可直接用于 CI 断言；`--follow --json` 输出逐行 JSON（JSONL）。
+  可直接用于 CI 断言；**`--json` 始终逐行输出 JSON（JSONL）**——一次性读也只有一行，
+  与 `--follow --json` 完全同构，脚本可以统一按行解析。
 - **`--json` 模式下 stdout 始终是纯 JSON/JSONL**：`session_reset` / `lost` 等警告放在响应的
   `warning` 字段里（不会写 stderr，避免 `2>&1` 把中文警告混进 JSON）；人类可读模式才把警告
   写到 stderr。`--follow --json` 在“只有警告、暂无数据”时也会输出一行带 `warning` 的对象。
 
 ```powershell
+omni rtt scan --uid 852001270                 # 多候选时先看控制块地址
 omni rtt start --uid 852001270
 omni rtt read --uid 852001270                 # 打印当前已缓存日志
 omni rtt read --uid 852001270 --follow        # 持续跟踪（Ctrl+C 退出）
@@ -1067,7 +1245,7 @@ omni rtt stop --uid 852001270
 | --- | --- |
 | `0` | 成功 |
 | `1` | 业务失败或运行错误（错误信息输出到 stderr，前缀 `错误:`） |
-| `2` | 用法错误：未指定子命令、`argparse` 参数错误、多目标未指定 `-b/--board`；`omni config` 的 `--stop-on-change` 检测到 Keil 工程变化时也返回 2 |
+| `2` | 用法错误：未指定子命令、`argparse` 参数错误、多目标未指定 `-b/--board`；`build -t menuconfig` 在非交互终端或带 `--json`/`--quiet`、`modules generate --check` 检测到漂移时也返回 2 |
 | `3` | `omni_config.py` 启动器环境错误：找不到 `omni` 或版本过低 |
 
 脚本中判断后端是否存活：
@@ -1104,16 +1282,26 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 
 | 变量 | 说明 |
 | --- | --- |
+| `OMNI_BACKEND_HOME` | CLI 管理的 backend bundle store 根目录（默认 `%LOCALAPPDATA%\omni\bundles` / `$XDG_DATA_HOME/omni/bundles`） |
+| `OMNI_DATA_DIR` | link 后端的用户库/Pack/FLM 可写目录；显式值优先，否则 CLI 启动时用 `<link 状态目录>\data` |
+| `OMNI_LINK_HOME` / `OMNI_BUS_HOME` | GUI 安装根目录（其下含 `resources\python`）。装在非默认盘符或便携目录时用于定位内置后端 |
 | `OMNI_BACKEND_DIR` | 后端根目录（含 `server.py`）。wheel 安装后用于定位后端 |
 | `OMNI_BACKEND_SERVER` | 直接指定 `server.py` 路径，优先级最高 |
 | `OMNI_BACKEND_PORT` | 后端端口覆盖（与 Electron 主进程一致） |
-| `OMNI_PROJECT_DIR` | `omni config` 的工程根目录覆盖 |
-| `OMNI_EMB_ROOT` / `OMNI_ROOT` | `omni config` 的 omni 框架根目录覆盖（接受仓库根或 `omni/`） |
-| `OMNI_BOARD` | `omni config` 的默认板级目标 |
+| `OMNI_PROJECT_DIR` | 本地构建命令的工程根目录覆盖 |
+| `OMNI_EMB_ROOT` / `OMNI_ROOT` | 本地构建命令的 omni 框架根目录覆盖（接受仓库根或 `omni/`） |
+| `OMNI_BOARD` | 本地构建命令的默认板级目标 |
 | `OMNI_CLI` | `omni_config.py` 启动器查找的 `omni` 可执行文件/目录 |
 | `OMNI_PROJECT_SKIP_VERSION_CHECK` | 设为 `1` 时启动器跳过版本检查 |
+| `OMNI_XTENSA_GCC` | Xtensa GCC 覆盖（可执行文件或 bin 目录；size/objcopy 从同目录派生） |
+| `OMNI_ESPTOOL` | esptool 可执行文件覆盖 |
+| `IDF_TOOLS_PATH` | ESP-IDF 工具目录（含 `tools/`、`python_env/`），用于自动发现 Xtensa GCC/esptool |
 
-`server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）。
+`server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）。不再查找已安装 GUI 的后端目录。
+
+打包态 CLI 只使用 CLI store 中 `resolve` 出的最高版本 bundle（可按 `--protocol` /
+`--min-version` 过滤）；找不到时明确报错，不回退到应用随包后端或旧 GUI 目录。
+`omni backend resolve` 的 `--json` 字段是稳定的机器可读接口。
 
 ## 运行时文件
 
@@ -1128,6 +1316,9 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 | `.backend.handshake.jsonl` | 常驻模式握手文件（stdout 重定向） |
 
 ## 测试
+
+> 下面的 `& .\.venv\Scripts\python.exe` 指方式一装出来的 venv 解释器；**没建 venv 就换成
+> `python`**（在仓库根执行即可，测试脚本会自行把仓库根加入 `sys.path`）。
 
 ```powershell
 cd D:\workspace\embedded\omni-cli
@@ -1162,6 +1353,18 @@ powershell -File scripts\cli-smoke.ps1 -UseInstalled -Rtt
 （或 `omni-link/vendor/omni-backend/link`）→ 旧布局 `omni-link\python`；都找不到时打印
 `SKIP` 而不是失败，因此 CI 不需要拉 omni-link。
 
+## 技能（skills）
+
+`skills/omni-cli/` 是「omni-cli 实机联调」技能的**源**（SKILL.md + 辅助脚本），
+`omni-emb/.agents/skills/omni-cli/` 是给 omni-emb 的 agent 用的同步副本。
+
+```powershell
+python scripts/sync-skill.py --check   # 检查副本是否漂移（提交前/CI）
+python scripts/sync-skill.py           # 同步到 ..\omni-emb\.agents\skills\omni-cli
+```
+
+默认目标可用 `--target` 覆盖；同步会删除目标里源中不存在的文件（忽略 `__pycache__`）。
+
 ## 常见问题
 
 **`错误: 未找到正在运行的后端`**
@@ -1175,17 +1378,17 @@ powershell -File scripts\cli-smoke.ps1 -UseInstalled -Rtt
 **`错误: 未找到后端 server.py: ...\site-packages\server.py`**
 wheel 安装后未记录后端位置。重跑 `scripts\cli-package.ps1`，或临时设置 `OMNI_BACKEND_DIR` 指向 `python\` 目录。
 
-**`omni config` 报“工程包含多个目标板”**
-该工程有多个 `boards/<target>`；用 `-b/--board` 指定，例如
-`omni config generate --board stm32f407ig`。
+**`omni config ...` 报“命令已移除”**
+配置改用 `omni build ... --configure-only`，Keil/cbuild 导出用 `-t export`，交互配置用
+`-t menuconfig`。旧命令不会回退到 CLI 内置的冻结配置生成器。
 
-**`omni config generate` 报 `No module named kconfiglib`**
-当前 Python 环境缺少 `kconfiglib`。wheel 安装会自动安装；源码态执行
-`..\.venv\Scripts\python.exe -m pip install kconfiglib`，或 `uv pip install kconfiglib`。
+**`omni build -t menuconfig` 报需要交互式终端 / 不支持 `--json` / `--quiet`**
+它是 curses 交互目标，需在 PowerShell/CMD 终端运行；CI 请直接修改配置文件后构建。
+Windows 下若报找不到 `curses`，给 CMake 使用的 Python 安装 `windows-curses`。
 
-**`omni config menuconfig` 打不开 / 找不到 menuconfig**
-`menuconfig` 是 `kconfiglib` 提供的控制台命令。确认安装它的 `Scripts` 目录在 PATH，
-或在 Python 环境中使用 `python -m menuconfig`。
+**`omni build -t export` / `-t menuconfig` 报没有对应 target**
+工程需使用 omni-embedded 的 `omni_bootstrap()` 并更新到带 `export`/`menuconfig` target 的版本，
+然后用 `--cmake` 重新 configure。多板工程必须带 `-b/--board`。
 
 **`omni_config.py` 报“未找到 omni CLI”或版本过低**
 构建钩子通过启动器调用 CLI。安装 OMNI CLI（0.3.2+），或设置

@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     用 PyInstaller 把 `omni_cli` 打成单文件 console exe，输出到 <repo>\dist\omni.exe。
-    omni-link 安装包只消费这个产物（extraResources: resources/python/omni.exe），
-    因此本脚本是 CLI 与宿主应用之间唯一的构建契约。
+    发布包（portable zip / 独立安装脚本）消费这个产物；OMNI Link / OMNI Bus 不再内置 CLI，
+    因此本脚本只属于 CLI 自己的发布链路。
 
 .PARAMETER Python
     指定解释器；默认优先仓库根 .venv，其次 PATH 上的 python。
@@ -30,7 +30,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
-$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist" }
+$DistDir   = if ($OutputDir) { $OutputDir } else { Join-Path $RepoRoot "dist\release" }
 $WorkDir   = Join-Path $RepoRoot "build\pyinstaller"
 $SpecDir   = Join-Path $RepoRoot "build"
 $Entry     = Join-Path $ScriptDir "omni_cli_main.py"
@@ -52,10 +52,10 @@ $py = Find-Python
 
 # 构建依赖：PyInstaller + 运行期依赖（wheel 里由 pyproject 声明，exe 里需显式安装）。
 Write-Host "[build-exe] 解释器: $py" -ForegroundColor DarkGray
-& $py -c "import PyInstaller, kconfiglib, yaml" 2>$null
+& $py -c "import PyInstaller, yaml" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "[build-exe] 安装构建依赖（pyinstaller / kconfiglib / PyYAML）" -ForegroundColor Yellow
-    & $py -m pip install --quiet --disable-pip-version-check pyinstaller "kconfiglib>=14.1.0" "PyYAML>=6.0"
+    Write-Host "[build-exe] 安装构建依赖（pyinstaller / PyYAML）" -ForegroundColor Yellow
+    & $py -m pip install --quiet --disable-pip-version-check pyinstaller "PyYAML>=6.0"
     if ($LASTEXITCODE -ne 0) { throw "构建依赖安装失败" }
 }
 
@@ -72,7 +72,6 @@ $buildArgs = @(
     "--onefile",
     "--clean",
     "--collect-submodules", "omni_cli",
-    "--hidden-import", "kconfiglib",
     "--paths", $RepoRoot,
     "--distpath", $DistDir,
     "--workpath", $WorkDir,

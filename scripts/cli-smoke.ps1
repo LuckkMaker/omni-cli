@@ -24,9 +24,11 @@ $RepoRoot  = Split-Path -Parent $ScriptDir
 function Resolve-BackendDir {
     if ($BackendDir) { return (Resolve-Path -LiteralPath $BackendDir).Path }
     if ($env:OMNI_BACKEND_DIR) { return $env:OMNI_BACKEND_DIR }
-    # submodule 布局：<omni-link>/vendor/omni-cli -> <omni-link>/vendor/omni-backend/link
-    $sub = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    # 本仓库的 backend submodule：omni-cli/vendor/omni-backend/link
+    $sub = Join-Path $RepoRoot "vendor\omni-backend\link"
     if (Test-Path -LiteralPath (Join-Path $sub "server.py")) { return $sub }
+    $legacy = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    if (Test-Path -LiteralPath (Join-Path $legacy "server.py")) { return $legacy }
     # 同级仓库布局：<workspace>/omni-cli 与 <workspace>/omni-backend 平级
     foreach ($sibling in @(
         (Join-Path (Split-Path -Parent $RepoRoot) "omni-backend\link"),
@@ -112,8 +114,7 @@ Run "commander exec 缺参引导" @("commander", "exec")
 CheckNoMojibake "backend -h" @("backend", "-h")
 CheckNoMojibake "probe connect -h" @("probe", "connect", "-h")
 CheckNoMojibake "rtt read -h" @("rtt", "read", "-h")
-CheckNoMojibake "config -h" @("config", "-h")
-CheckNoMojibake "config generate -h" @("config", "generate", "-h")
+CheckNoMojibake "build -h" @("build", "-h")
 CheckNoMojibake "monitor -h" @("monitor", "-h")
 CheckNoMojibake "system -h" @("system", "-h")
 RunExpectFail "probe connect 缺 --target" @("probe", "connect", "DUMMY")

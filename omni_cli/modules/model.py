@@ -16,7 +16,7 @@ from typing import Iterator, Optional
 
 import yaml
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 
 GLUE_DIRNAME = "omni"
 MODULES_DIRNAME = "modules"

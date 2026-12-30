@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
-from ..context import ProjectError
+from ..core.context import ProjectError
 from .model import (
     BoardSpec,
     ROLE_SCATTER,
@@ -311,7 +311,7 @@ def sync_project(
             f"上游没有 {name}；需要从同系列工程复制或手写一份"
             for name in missing_upstream(spec)
         ],
-        "next": [] if dry_run else ["运行 omni config 生成配置头文件"],
+        "next": [] if dry_run else ["运行 omni build --configure-only 生成配置头文件"],
     }
 
 

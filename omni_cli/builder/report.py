@@ -11,7 +11,8 @@ import os
 import re
 import sys
 
-from ..formatting import BOLD, CYAN, DIM, GRAY, GREEN, RED, YELLOW, Palette
+from ..core.formatting import BOLD, CYAN, DIM, GRAY, GREEN, RED, YELLOW, Palette
+from . import memory as memory_view
 
 STEP_RE = re.compile(r"^\s*\[(\d+)/(\d+)\]\s*(.*)$")
 FAILED_RE = re.compile(r"^FAILED:\s*(\S.*?)\s*$")
@@ -127,6 +128,8 @@ class BuildReporter:
         self.project_dir = project_dir
         self.build_dir = build_dir
         self.root = root
+        #: 链接器的 ``--print-memory-usage`` 原始块正在吞（结尾会改画进度条）。
+        self._in_memory_block = False
 
     # ------------------------------------------------------------ 头部
 
@@ -134,9 +137,9 @@ class BuildReporter:
         if self.quiet:
             return
         p = self.palette
-        print(f"{p('›', CYAN, BOLD)} {p('omni build', BOLD)}  {p(name, BOLD)}")
+        print(f"{p('omni build', BOLD)}  {p(name, BOLD)}")
         rows = (
-            ("board", f"{board} · {compiler} · {build_type}"),
+            ("board", f"{board} / {compiler} / {build_type}"),
             ("build", shorten_path(self.build_dir, self.project_dir)),
         )
         for key, value in rows:
@@ -161,13 +164,30 @@ class BuildReporter:
             text = text.replace(self.project_dir + os.sep, "." + os.sep)
             text = text.replace(self.project_dir, ".")
         label = "configure" if kind == "configure" else "build"
-        print(f"{self.palette('›', CYAN, BOLD)} {self.palette(label, CYAN)}  {text}",
-              flush=True)
+        print(f"{self.palette(label.ljust(9), CYAN)}  {text}", flush=True)
 
     # ------------------------------------------------------------ 实时日志
 
     def line(self, raw: str) -> None:
+        if self._swallow_memory_block(raw):
+            return
         print(self.style_line(raw), flush=True)
+
+    def _swallow_memory_block(self, raw: str) -> bool:
+        """吞掉链接器 ``--print-memory-usage`` 的原始块。
+
+        它的排版是「表头 + 每行前后各一个空行」，直接转发很难看；结尾的
+        ``success`` 会用同一份数据画进度条。原文仍保留在 build.log 里。
+        """
+
+        if memory_view.is_usage_header(raw):
+            self._in_memory_block = True
+            return True
+        if self._in_memory_block:
+            if memory_view.is_usage_line(raw):
+                return True
+            self._in_memory_block = False
+        return False
 
     def style_line(self, raw: str) -> str:
         p = self.palette
@@ -198,9 +218,12 @@ class BuildReporter:
         title = "配置完成" if configure_only else "构建完成"
         steps = f"  {result.steps} 步" if result.steps and not configure_only else ""
         print()
-        print(f"{p('✓', GREEN, BOLD)} {p(title, GREEN, BOLD)}{steps} · {seconds:.1f}s")
+        print(f"{p(title, GREEN, BOLD)}{steps}  {seconds:.1f}s")
 
         width = max([len(name) for name in result.artifacts] + [4])
+        for line in memory_view.render_regions(result.memory_regions, p):
+            print(f"  {line}")
+        # 区域进度条之上仍保留段级细账（Code/RO-data/RW-data/ZI-data 或 text/data/bss）。
         if result.size:
             size = result.size
             print(
@@ -226,12 +249,11 @@ class BuildReporter:
         seconds = (result.configure_seconds or 0.0) + (result.build_seconds or 0.0)
         summary = summarize_failure("\n".join(result.log))
         title = "配置失败" if phase == "configure" else "构建失败"
-        detail = f"{summary['targets']} 个目标 · {seconds:.1f}s" if summary["targets"] else f"{seconds:.1f}s"
+        detail = f"{summary['targets']} 个目标  {seconds:.1f}s" if summary["targets"] else f"{seconds:.1f}s"
 
         print(file=sys.stderr)
         print(
-            f"{p('✗', RED, BOLD)} {p(title, RED, BOLD)}"
-            f"（exit {result.exit_code}）  {detail}",
+            f"{p(title, RED, BOLD)}（exit {result.exit_code}）  {detail}",
             file=sys.stderr,
         )
         if summary["first_error"]:

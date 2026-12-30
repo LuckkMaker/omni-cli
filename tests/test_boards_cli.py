@@ -198,7 +198,7 @@ def test_missing_scatter_warns() -> None:
 
 
 def test_repo_boards() -> None:
-    """真实仓库里应有 6 块板（找不到工作区时跳过）。"""
+    """真实仓库里应有 7 块板（找不到工作区时跳过）。"""
 
     candidates = []
     env = os.environ.get("OMNI_WORKSPACE_DIR")
@@ -217,6 +217,7 @@ def test_repo_boards() -> None:
                     "stm32f407ig",
                     "stm32f407ig_vendor",
                     "stm32g474re",
+                    "stm32g474re_vendor",
                     "stm32h743ii",
                 ]
             )

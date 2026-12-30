@@ -255,13 +255,53 @@ def test_rtt_read_cli() -> None:
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = rtt._read(stub, args)
-    out = json.loads(buf.getvalue())
+    raw_out = buf.getvalue()
+    out = json.loads(raw_out)
     check("rtt read 退出码 0", rc == 0, str(rc))
+    # 一次性读与 --follow 同为 JSONL：stdout 只有一行，脚本可按行解析
+    check("--json 一次性读也是单行 JSONL", raw_out.strip().count("\n") == 0, repr(raw_out[:80]))
     check("请求包含 since/max_bytes", "since=0" in stub.paths[0] and "max_bytes=" in stub.paths[0])
     check("--json 输出含 seq 与文本",
           out["chunks"][0]["seq"] == 1 and out["text"].startswith("<inf>"))
     check("JSON 中 chunks 可解码",
           base64.b64decode(out["chunks"][0]["data"]).startswith(b"<inf>"))
+
+
+def test_rtt_scan_cli() -> None:
+    print("== 7b. rtt scan 输出 ==")
+    from omni_cli.commands import rtt
+
+    class StubClient:
+        def __init__(self):
+            self.posts = []
+
+        def post(self, path, payload=None):
+            self.posts.append((path, payload))
+            return {
+                "success": True,
+                "candidates": [
+                    {"address": 0x20000000, "up_channels": 3, "down_channels": 2,
+                     "matches_elf": True},
+                    {"address": 0x20001000, "up_channels": 1, "down_channels": 1,
+                     "matches_elf": False},
+                ],
+            }
+
+    args = SimpleNamespace(uid="u1", address=0x20000000, size=0x1000,
+                           json_=False, quiet=False)
+    stub = StubClient()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = rtt._scan(stub, args)
+    out = buf.getvalue()
+    check("rtt scan 退出码 0", rc == 0, str(rc))
+    check("rtt scan 调用 /rtt/scan 并带地址范围",
+          stub.posts[0][0].endswith("/rtt/scan")
+          and stub.posts[0][1].get("address") == 0x20000000,
+          str(stub.posts))
+    check("rtt scan 列出候选与 ELF 匹配",
+          "0x20000000" in out and "0x20001000" in out and "ELF 匹配" in out, out)
+    check("多候选提示用 --address 启动", "rtt start --address" in out, out)
 
 
 def test_flash_timeout_defaults() -> None:
@@ -323,6 +363,10 @@ def test_rtt_user_halted() -> None:
 
     uid = "__unit_test_uid__"
     backend = RTTBackend()
+    if not hasattr(backend, "set_user_halted"):
+        # 新版 link 把「用户暂停」标志移到 probe_registry，RTTBackend 不再提供该接口
+        print("  SKIP  后端已移除 set_user_halted（暂停标志改由 probe_registry 管理）")
+        return
     backend.set_user_halted(uid, True)
     check("无 RTT 会话时不登记", uid not in backend._sessions)
     backend._sessions[uid] = _RttSession(uid, object(), 0, 0)
@@ -479,6 +523,59 @@ def test_readme_commander_docs() -> None:
           "默认复位后运行" in readme and "默认复位并暂停" in readme)
 
 
+def test_rtt_read_follow_jsonl() -> None:
+    print("== 7b. rtt read --follow --json 为逐行 JSONL ==")
+    from omni_cli.commands import rtt
+
+    def _payload(seq: int, text: str) -> dict:
+        return {
+            "success": True, "uid": "u1", "running": True, "channel": None,
+            "oldest_seq": 1, "next_seq": seq + 1, "last_seq": seq, "cursor": seq + 1,
+            "truncated": False, "lost": False, "session_reset": False,
+            "dropped_bytes": 0, "dropped_chunks": 0,
+            "chunks": [{"seq": seq, "channel": 0, "size": len(text),
+                        "data": base64.b64encode(text.encode()).decode()}],
+            "text": text,
+        }
+
+    class Stub:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, path):
+            self.calls += 1
+            return _payload(self.calls, "line%d\n" % self.calls)
+
+    args = SimpleNamespace(uid="u1", channel=None, since=0, max_bytes=65536, follow=True,
+                           interval=0.2, duration=0.0, out=None, encoding="utf-8",
+                           json_=True, quiet=False)
+
+    buf = io.StringIO()
+    # follow 是死循环：限制两次迭代后抛出 KeyboardInterrupt 收尾
+    import omni_cli.commands._stream as stream_mod
+    real_sleep = stream_mod.time.sleep
+    calls = {"n": 0}
+
+    def fake_sleep(_sec):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise KeyboardInterrupt
+        real_sleep(0)
+
+    stream_mod.time.sleep = fake_sleep
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = rtt._read(Stub(), args)
+    finally:
+        stream_mod.time.sleep = real_sleep
+
+    lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+    parsed = [json.loads(ln) for ln in lines]
+    check("follow 退出码 0", rc == 0, str(rc))
+    check("follow 每批一行", len(lines) == 2, str(len(lines)))
+    check("follow 行可独立解析", all(p.get("chunks") for p in parsed), str(parsed)[:80])
+
+
 def test_rtt_read_json_warnings() -> None:
     print("== 16. rtt read --json 警告不污染 stdout ==")
     from omni_cli.commands import rtt
@@ -540,6 +637,8 @@ def main() -> int:
         test_flash_payload()
         test_zone_failure_detail()
         test_rtt_read_cli()
+        test_rtt_scan_cli()
+        test_rtt_read_follow_jsonl()
         test_flash_timeout_defaults()
         test_regs_filter_failure()
         test_flash_payload_rtt_stopped()

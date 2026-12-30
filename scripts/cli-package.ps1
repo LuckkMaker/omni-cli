@@ -23,9 +23,12 @@ if (-not (Test-Path $VenvPy)) { throw "找不到 venv 解释器: $VenvPy（先 n
 function Resolve-BackendDir {
     if ($BackendDir) { return (Resolve-Path -LiteralPath $BackendDir).Path }
     if ($env:OMNI_BACKEND_DIR) { return $env:OMNI_BACKEND_DIR }
-    # submodule 布局：<omni-link>/vendor/omni-cli -> <omni-link>/vendor/omni-backend/link
-    $sub = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    # 本仓库的 backend submodule：omni-cli/vendor/omni-backend/link
+    $sub = Join-Path $RepoRoot "vendor\omni-backend\link"
     if (Test-Path -LiteralPath (Join-Path $sub "server.py")) { return $sub }
+    # 演进前布局（旧 omni-cli 挂在应用 vendor 中）保持兼容。
+    $legacy = Join-Path (Split-Path -Parent (Split-Path -Parent $RepoRoot)) "vendor\omni-backend\link"
+    if (Test-Path -LiteralPath (Join-Path $legacy "server.py")) { return $legacy }
     # 同级仓库布局：<workspace>/omni-cli 与 <workspace>/omni-backend 平级
     foreach ($sibling in @(
         (Join-Path (Split-Path -Parent $RepoRoot) "omni-backend\link"),
@@ -85,7 +88,7 @@ Write-Host "完成。常用方式（无需再设环境变量）：" -ForegroundC
 Write-Host "  omni backend start          # 启动常驻后端"
 Write-Host "  omni probe list             # 自动附加常驻后端"
 Write-Host "  omni device summary         # 设备应用库"
-Write-Host "  omni config generate --board stm32f407ig   # 本地工程配置（无需后端）"
+Write-Host "  omni build -b stm32f407ig --project-dir examples\basic\template --configure-only   # 本地工程配置（无需后端）"
 Write-Host "  omni backend stop"
 Write-Host ""
 Write-Host "  # 单条命令即用即走（临时拉起后端）"

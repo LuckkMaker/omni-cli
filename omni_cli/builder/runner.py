@@ -4,7 +4,8 @@
 
 - 构建目录 ``<project>/build/<board>/<COMPILER>/<buildtype>``
 - 工具链文件 ``<omni_root>/cmake/toolchains/<compiler>.cmake``
-- 产物 ``omni.axf`` / ``omni.hex`` / ``omni.bin`` / ``omni.axf.map`` / ``omni.size.txt``
+- 产物 ``omni.axf``（AC6）/ ``omni.elf``（GCC、CLANG、XTENSA）/ ``omni.hex`` / ``omni.bin`` /
+  ``omni.axf.map``（AC6）/ ``omni.elf.map``（GCC、CLANG、XTENSA）/ ``omni.size.txt``
 """
 
 from __future__ import annotations
@@ -18,11 +19,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from .. import __version__, toolchain as omni_toolchain
-from ..context import ProjectError
+from .. import __version__
+from ..core import toolchain as omni_toolchain
+from ..core.context import ProjectError
+from .memory import collect_regions
 from .report import steps_from_log, summarize_failure
 
-COMPILERS = ("ac6", "gcc", "clang", "ac5")
+COMPILERS = ("ac6", "gcc", "clang", "ac5", "xtensa")
 DEFAULT_COMPILER = "ac6"
 BUILD_TYPES = ("Debug", "Release")
 DEFAULT_BUILD_TYPE = "Debug"
@@ -32,6 +35,7 @@ TOOLCHAIN_FILES = {
     "gcc": "gcc.cmake",
     "clang": "clang.cmake",
     "ac5": "armcc5.cmake",
+    "xtensa": "xtensa.cmake",
 }
 
 ARTIFACTS = (
@@ -40,8 +44,21 @@ ARTIFACTS = (
     "omni.hex",
     "omni.bin",
     "omni.axf.map",
+    "omni.elf.map",
     "omni.size.txt",
 )
+
+
+def map_file(compiler: str) -> str:
+    """链接 map 名跟镜像名走（与 cbuild 一致）。
+
+    AC6/AC5 的镜像是 ``omni.axf``，map 是 ``omni.axf.map``；
+    GCC/CLANG/XTENSA 的镜像是 ``omni.elf``，map 是 ``omni.elf.map``。
+    """
+
+    return "omni.elf.map" if compiler in ("gcc", "clang", "xtensa") else "omni.axf.map"
+
+
 SIZE_RE = re.compile(
     r"Program Size:\s*Code=(\d+)\s+RO-data=(\d+)\s+RW-data=(\d+)\s+ZI-data=(\d+)"
 )
@@ -69,6 +86,8 @@ class BuildResult:
     artifacts: dict = field(default_factory=dict)
     size: Optional[dict] = None
     gnu_size: Optional[dict] = None
+    #: 链接脚本里的内存区域（FLASH/RAM/... 的已用/上限），用于画占用进度条。
+    memory_regions: list = field(default_factory=list)
     log: list = field(default_factory=list)
     #: 展示信息：耗时、日志落盘位置、失败统计（``--json`` 也会带出去）。
     configure_seconds: float = 0.0
@@ -96,6 +115,7 @@ class BuildResult:
             "artifacts": self.artifacts,
             "size": self.size,
             "gnu_size": self.gnu_size,
+            "memory_regions": [region.as_dict() for region in self.memory_regions],
             "configure_seconds": round(self.configure_seconds, 2),
             "build_seconds": round(self.build_seconds, 2),
             "log_path": self.log_path,
@@ -167,7 +187,7 @@ def toolchain_file(omni_root: str, compiler: str) -> str:
     if not os.path.isfile(path):
         raise ProjectError(
             f"编译器 {compiler} 的工具链文件尚未提供: {path}\n"
-            f"  ac6 / gcc / clang 见 omni/cmake/README.md；ac5 尚未接入。",
+            f"  ac6 / gcc / clang / xtensa 见 omni/cmake/README.md；ac5 尚未接入。",
             code=1,
         )
     return path
@@ -202,7 +222,7 @@ def collect_artifacts(build_dir: str) -> dict:
 
 
 def parse_gnu_size(size_path: str) -> Optional[dict]:
-    """解析 ``arm-none-eabi-size`` 的输出（GCC 侧没有 armlink 的 Program Size）。"""
+    """解析 GNU size（arm-none-eabi-size / xtensa-esp32s3-elf-size）的输出。"""
 
     if not os.path.isfile(size_path):
         return None
@@ -230,7 +250,8 @@ def target_kind(target: Optional[str], project_dir: str) -> tuple:
     kind：
       ``none``   没有指定目标
       ``clean``  等价 --clean
-      ``cmake``  直接透传给 ``cmake --build --target``（含 ``size`` 的展开）
+      ``size``   构建后跑 size（真实目标名要等 configure 后从 build.ninja 查）
+      ``cmake``  直接透传给 ``cmake --build --target``
       ``runner`` 先构建，再调用 runner（flash / run）
     """
 
@@ -239,11 +260,46 @@ def target_kind(target: Optional[str], project_dir: str) -> tuple:
     if target == TARGET_CLEAN:
         return "clean", ""
     if target == TARGET_SIZE:
-        name = os.path.basename(os.path.abspath(project_dir))
-        return "cmake", f"omni-size-{name}"
+        return "size", ""
     if target in RUNNER_ACTIONS:
         return "runner", ""
     return "cmake", target
+
+
+#: build.ninja 里 ``omni_configure_output`` 注册的 size 目标。
+SIZE_TARGET_RE = re.compile(r"^build (omni-size-\S+?):", re.MULTILINE)
+
+
+def resolve_size_target(build_dir: str, project_dir: str) -> str:
+    """``-t size`` 对应的 cmake 目标名。
+
+    ``omni-size-<target>`` 里的 ``<target>`` 是 CMake 可执行目标名，不一定是
+    工程目录名（示例工程是 ``project(template)`` + ``add_executable(app)``），
+    所以从 configure 生成的 build.ninja 里查实际目标；查不到再退回旧约定。
+    """
+
+    default = f"omni-size-{os.path.basename(os.path.abspath(project_dir))}"
+    try:
+        with open(os.path.join(build_dir, "build.ninja"), encoding="utf-8",
+                  errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return default
+    names: list = []
+    for name in SIZE_TARGET_RE.findall(text):
+        if name not in names:
+            names.append(name)
+    if not names:
+        return default
+    if default in names:
+        return default
+    if len(names) == 1:
+        return names[0]
+    raise ProjectError(
+        "工程里有多个 size 目标，无法确定用哪个：" + "、".join(sorted(names))
+        + "（用 -t <cmake target> 明确指定）",
+        code=1,
+    )
 
 
 def runner_argv(action: str, elf_path: str, extra_args: Optional[list] = None) -> list:
@@ -317,7 +373,7 @@ def _require_tool(name: str, hint: str) -> str:
 def _run(cmd: list, log: Callable[[str], None], verbose: bool,
          stream: Optional[Callable[[str], None]] = None,
          on_start: Optional[Callable[[list], None]] = None,
-         sink=None) -> tuple:
+         sink=None, env: Optional[dict] = None) -> tuple:
     """执行命令。
 
     ``stream``：逐行实时回调（着色后打印）；为 None 时按老行为写 ``log``。
@@ -336,6 +392,7 @@ def _run(cmd: list, log: Callable[[str], None], verbose: bool,
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            env=env,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -392,6 +449,7 @@ def run_build(
     stream: Optional[Callable[[str], None]] = None,
     on_start: Optional[Callable[[str, list], None]] = None,
     log: Optional[Callable[[str], None]] = None,
+    env: Optional[dict] = None,
 ) -> BuildResult:
     log = log or (lambda message: None)
     compiler = (compiler or DEFAULT_COMPILER).lower()
@@ -451,6 +509,22 @@ def run_build(
         cc = omni_toolchain.resolve_tool("arm-none-eabi-gcc")
         if cc:
             compiler_args.append(f"-DCMAKE_C_COMPILER={cc}")
+    elif compiler == "xtensa":
+        cc = omni_toolchain.resolve_tool("xtensa-esp32s3-elf-gcc")
+        if not cc:
+            raise ProjectError(
+                "未找到 xtensa-esp32s3-elf-gcc：设置 OMNI_XTENSA_GCC 或 IDF_TOOLS_PATH"
+                "（本机 IDF 6.1.1 工具链）后重试。",
+                code=1,
+            )
+        compiler_args.append(f"-DCMAKE_C_COMPILER={cc}")
+        esptool = omni_toolchain.resolve_tool("esptool")
+        if not esptool:
+            raise ProjectError(
+                "未找到 esptool：设置 OMNI_ESPTOOL 或 IDF_TOOLS_PATH 后重试。",
+                code=1,
+            )
+        compiler_args.append(f"-DOMNI_ESPTOOL={esptool}")
 
     cache_file = os.path.join(build_dir, "CMakeCache.txt")
     need_configure = (
@@ -515,6 +589,10 @@ def run_build(
             result.success = True
             return _finalize(result)
 
+        if kind == TARGET_SIZE:
+            # size 目标名由 CMake 可执行目标决定，configure 之后才查得到。
+            cmake_target = resolve_size_target(build_dir, project_dir)
+
         build_cmd = [cmake, "--build", build_dir]
         if cmake_target:
             build_cmd += ["--target", cmake_target]
@@ -522,7 +600,7 @@ def run_build(
             build_cmd += ["--parallel", str(jobs)]
         started = time.monotonic()
         rc, output = _run(build_cmd, log, verbose, stream=streaming,
-                          on_start=phase_start("build"), sink=sink)
+                          on_start=phase_start("build"), sink=sink, env=env)
         result.build_seconds = time.monotonic() - started
         result.log.append(output)
         result.exit_code = rc
@@ -532,8 +610,15 @@ def run_build(
 
         result.built = True
         result.artifacts = collect_artifacts(build_dir)
-        result.size = parse_size(os.path.join(build_dir, "omni.axf.map"))
+        result.size = parse_size(os.path.join(build_dir, map_file(compiler)))
         result.gnu_size = parse_gnu_size(os.path.join(build_dir, "omni.size.txt"))
+        result.memory_regions = collect_regions(
+            compiler,
+            os.path.join(build_dir, map_file(compiler)),
+            "\n".join(result.log),
+            elf_path=result.artifacts.get("omni.elf") or result.artifacts.get("omni.axf") or "",
+            build_dir=build_dir,
+        )
         result.success = True
         return _finalize(result)
     finally:
