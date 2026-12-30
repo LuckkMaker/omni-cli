@@ -363,7 +363,7 @@ class BackendCommandResolutionTest(unittest.TestCase):
                         client._backend_process_env("link")["OMNI_DATA_DIR"], explicit
                     )
 
-    def test_frozen_cli_prefers_managed_bundle_then_legacy_exe(self):
+    def test_frozen_cli_uses_only_managed_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             home = root / "store"
@@ -380,19 +380,19 @@ class BackendCommandResolutionTest(unittest.TestCase):
                 legacy = root / "legacy" / _artifact("link")
                 legacy.parent.mkdir()
                 legacy.write_bytes(b"legacy")
-                with mock.patch.object(client.sys, "frozen", True, create=True), \
-                     mock.patch.object(client, "_candidate_backend_exes", return_value=[str(legacy)]):
+                with mock.patch.object(client.sys, "frozen", True, create=True):
                     command = client._backend_command("link")
                 self.assertEqual(command[0], managed.executable)
                 self.assertEqual(command[1:], ["--port", "0"])
 
                 backend_bundles.remove_bundle("link", "1.0.1")
                 with mock.patch.object(client.sys, "frozen", True, create=True), \
-                     mock.patch.object(client, "_candidate_backend_exes", return_value=[str(legacy)]), \
                      mock.patch.object(client.settings, "backend_server_py",
                                        return_value=str(root / "missing-server.py")):
-                    command = client._backend_command("link")
-                self.assertEqual(command[0], str(legacy))
+                    with self.assertRaises(client.ApiError) as error:
+                        client._backend_command("link")
+                self.assertIn("omni backend install", str(error.exception))
+                self.assertIn("不会使用桌面应用自带的后端", str(error.exception))
 
     def test_source_dev_and_explicit_override_keep_precedence(self):
         with tempfile.TemporaryDirectory() as tmp:

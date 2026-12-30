@@ -96,65 +96,6 @@ $buildInstaller = -not ($Exe -or $NoInstaller)
 $artifactDir = if ($OutputDir) { $OutputDir } else { Join-Path $ScriptDir "dist\release" }
 $artifactManifest = Join-Path $artifactDir "omni-artifacts.json"
 
-# 安装器需要 build-artifacts.ps1 产出的 backend 制品。缺少清单或文件时提前失败，
-# 避免 build.ps1 静默生成只有 CLI 的“完整”安装包，并跳过 offline-backend zst。
-if ($buildInstaller) {
-    $backendProblem = $null
-    $missingBackendServices = @()
-    $presentBackendServices = @()
-    if (-not (Test-Path -LiteralPath $artifactManifest)) {
-        $backendProblem = "找不到 backend 制品清单：$artifactManifest"
-    } else {
-        try {
-            $backendManifest = Get-Content -LiteralPath $artifactManifest -Raw -Encoding UTF8 | ConvertFrom-Json
-        } catch {
-            $backendProblem = "无法解析 backend 制品清单：$artifactManifest（$($_.Exception.Message)）"
-        }
-        if (-not $backendProblem) {
-            $bundleEntries = @($backendManifest.bundles)
-            if ($bundleEntries.Count -eq 0) {
-                $backendProblem = "制品清单中没有 backend bundle：$artifactManifest"
-            } else {
-                $presentBackendServices = @($bundleEntries |
-                    ForEach-Object { ([string]$_.service).ToLowerInvariant() } |
-                    Where-Object { $_ } | Sort-Object -Unique)
-                $missingBackendServices = @(@("link", "bus", "esp", "motor") |
-                    Where-Object { $_ -notin $presentBackendServices })
-                $bundleDir = Join-Path $artifactDir "bundles"
-                foreach ($entry in $bundleEntries) {
-                    $fileName = [string]$entry.file
-                    if (-not $fileName) {
-                        $backendProblem = "backend 制品清单中存在缺少 file 字段的条目：$artifactManifest"
-                        break
-                    }
-                    $bundlePath = Join-Path $bundleDir $fileName
-                    if (-not (Test-Path -LiteralPath $bundlePath)) {
-                        $backendProblem = "清单引用的 backend bundle 不存在：$bundlePath"
-                        break
-                    }
-                }
-                if (-not $backendProblem -and $missingBackendServices.Count -gt 0) {
-                    Write-Host "[build] 警告：制品清单仅含 $($presentBackendServices.Count)/4 个服务，缺少 $($missingBackendServices -join ', ')；本次不会生成全量 offline-backend zst。" -ForegroundColor Yellow
-                }
-            }
-        }
-    }
-    if ($backendProblem) {
-        if ($Plan) {
-            Write-Host "[plan] 警告：$backendProblem；实际构建会在此提前退出。" -ForegroundColor Yellow
-            Write-Host "[plan] 修复：git submodule update --init --recursive; .\scripts\build-artifacts.ps1" -ForegroundColor Yellow
-        } else {
-            Write-Host "ERROR: $backendProblem" -ForegroundColor Red
-            Write-Host "build.ps1 只编排构建，不会生成 backend bundle 或 offline-backend zst。" -ForegroundColor Red
-            Write-Host "请先运行：" -ForegroundColor Yellow
-            Write-Host "  git submodule update --init --recursive"
-            Write-Host "  .\scripts\build-artifacts.ps1"
-            Write-Host "或加 -NoInstaller 只构建 CLI 发布包（不含安装器）。" -ForegroundColor Yellow
-            exit 1
-        }
-    }
-}
-
 $previewVersion = $null
 if ($BumpVersion -ne "none") {
     $bumpScript = Join-Path $ScriptDir "scripts\bump-version.ps1"
@@ -294,13 +235,6 @@ if ($buildInstaller) {
     Write-Host "--- 安装包：NSIS Setup.exe ---" -ForegroundColor Yellow
     & $InstallerScript @installerArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    $coreArgs = $installerArgs.Clone()
-    $coreArgs["OutputName"] = "OMNI-CLI-$version-x64-core-setup.exe"
-    $coreArgs["NoBackends"] = $true
-    Write-Host "--- 安装包：NSIS 核心 Setup（供应用内嵌，无 backend）---" -ForegroundColor Yellow
-    & $InstallerScript @coreArgs
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 # Keep the app-facing artifact manifest in sync with the CLI setup just built.
@@ -325,7 +259,6 @@ $artifacts = @()
 if ($buildRelease -or -not $SkipBuild) { $artifacts += Join-Path $exeDir $exeName }
 if ($buildRelease) { $artifacts += Join-Path $releaseDir "omni-cli-$version-win64.zip" }
 if ($buildInstaller) { $artifacts += Join-Path $setupDir "OMNI-CLI-$version-x64-setup.exe" }
-if ($buildInstaller) { $artifacts += Join-Path $setupDir "OMNI-CLI-$version-x64-core-setup.exe" }
 $artifacts += @(Get-ChildItem -LiteralPath $defaultDist -Filter "omni_cli-$version-*.whl" -File -ErrorAction SilentlyContinue |
                 ForEach-Object { $_.FullName })
 

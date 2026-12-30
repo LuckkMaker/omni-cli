@@ -3,6 +3,16 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
+## 未发布
+
+- **安装器只装 CLI**：NSIS 安装器不再内嵌/选择/安装 backend bundle，也不再写
+  `OMNI_BACKEND_HOME`；backend zip 仍由 `build-artifacts.ps1` 从固定的
+  `vendor/omni-backend` 构建并单独发布，用户用 `omni backend install <zip>` 安装。
+- **CLI 只用自己安装的后端**：打包态解析顺序改为显式覆盖 → 非 frozen 源码 →
+  CLI store 中的匹配 bundle；删除对旧 GUI 后端目录和 CLI 同目录 exe 的回退。
+- **构建入口简化**：`build.ps1` 不再要求 backend 制品清单，也不再产出给应用嵌用的
+  core setup；`make-installer.ps1` 删除 `-BackendManifest` / `-NoBackends`。
+
 ## 0.74.0（2026-12-29）
 
 - **安装器 backend 选择页**：改为自定义页面，直接用 `Link 后端 1.0.1` 这类名称展示完整版本号，

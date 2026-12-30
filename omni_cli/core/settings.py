@@ -283,8 +283,6 @@ def backend_dir(service_name: Optional[str] = None) -> str:
     2. 环境变量 ``OMNI_BACKEND_DIR`` / ``OMNI_BUS_BACKEND_DIR``（后端仓库根或服务目录）
     3. 持久化配置 ``cli.config.json``（安装脚本写入）
     4. 仓库布局探测（submodule / 平级仓库 / 旧内嵌）
-    5. 已安装 GUI 的后端目录（``%LOCALAPPDATA%\\Programs\\omni-link\\resources\\python`` 等）
-
     找不到时返回一个可读的期望路径（用于错误提示，不在 import 期抛异常）。
     """
     svc = service(service_name)
@@ -309,13 +307,6 @@ def backend_dir(service_name: Optional[str] = None) -> str:
     probed = _probe_repo_layout(svc)
     if probed:
         return probed
-
-    # 已安装 GUI：装完即用，不需要设环境变量
-    from . import autoinstall  # 局部导入：autoinstall 依赖本模块的 service()
-
-    installed = autoinstall.find_installed_backend(svc.name)
-    if installed:
-        return installed
 
     return os.path.join(REPO_ROOT, svc.backend_subdir)
 

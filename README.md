@@ -131,20 +131,17 @@ zip 内包含 `omni.exe`、`README.md`、`LICENSE`、`install.ps1`、`uninstall.
   -PfxPath .\certs\omni.pfx -PfxPassword "******" -RequireSigned
 ```
 
-> portable zip 不内嵌调试后端；下载或随应用附带的 backend bundle 可用
+> portable zip 不内嵌调试后端；单独发布的 backend bundle 可用
 > `omni backend install <含 manifest 的目录或 zip>` 安装到用户级 store，之后
 > `probe/flash/debug/rtt` 可由 `omni backend start` / `--managed` 独立启动。
 > `omni build`、`boards`、`modules`、`toolchain` 等本地命令始终不需要后端。
-> 迁移窗口内仍兼容已安装 GUI 自带的后端，或 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`。
+> 开发态仍可用 `OMNI_BACKEND_DIR`/`OMNI_BACKEND_SERVER`；打包态不查找应用自带的后端。
 
-### 方式四：GUI 安装器交付
+### 与桌面应用的关系
 
-GUI 仓库（OMNI Link / Bus / Motor）不再带 `vendor/omni-backend`、
-`vendor/omni-cli` 子模块，也不自行编译 backend/CLI。它们用各自的
-`omni-artifacts.lock.json` 固定所需版本，构建时从此处生成的制品目录暂存
-**CLI-only 核心安装器**（`*-core-setup.exe`）和所需 service bundle zip；安装器先装 CLI，
-再交给 `omni backend install` 登记到共享 store。面向用户的 CLI 安装器则内嵌四个 backend，
-通过组件页选择安装（见上节）。
+OMNI Link / Bus / Motor 各自带 `vendor/omni-backend` 子模块，只构建自己需要的服务并
+随应用分发；它们不安装、不调用、不读取 OMNI CLI。CLI 由用户单独安装，只使用自己
+通过 `omni backend install` 安装的 bundle。CLI 安装包也不安装任何后端。
 
 ## 构建与发布
 
@@ -160,19 +157,17 @@ GUI 仓库（OMNI Link / Bus / Motor）不再带 `vendor/omni-backend`、
 `build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
 `scripts/cli-release.ps1`（发布包）与 `scripts/make-installer.ps1`（NSIS 安装包）。
 
-`build.ps1` 的安装器步骤要求 `dist\release\omni-artifacts.json` 与其中引用的
-`dist\release\bundles\` 文件已经存在；缺失时会在构建前直接报错并提示先运行
-`scripts\build-artifacts.ps1`，不会再静默生成只有 CLI 的“完整”安装包。
-`build.ps1` 不构建 backend bundle；构建完成后会通过 `scripts\build-artifacts.ps1`
-刷新清单，四个服务 bundle 齐全时重新生成 `omni-offline-backend-*.zst`。单独调用
-`scripts\make-installer.ps1` 且只需 CLI-only 安装器时，需显式传 `-NoBackends`。
+`build.ps1` 的安装器步骤只打包 CLI 本体，不再要求或嵌入 backend bundle。
+backend bundle 由 `scripts\build-artifacts.ps1` 从本仓库固定的
+`vendor/omni-backend` 子模块构建，作为独立 zip 发布，供用户用
+`omni backend install <zip>` 安装。
 
 版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
 会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
 `skills/omni-cli/SKILL.md` 版本文案仍需人工同步后再提交。离线 zst 制品版本也在同一文件手工修改：
 `OFFLINE_BACKEND_VERSION`（offline-backend）与 `OFFLINE_TOOLCHAIN_VERSION`（offline-toolchain）。
 
-### 发布制品（GUI 的唯一来源）
+### 发布制品（CLI 与独立 backend zip）
 
 ```powershell
 git submodule update --init --recursive
@@ -185,7 +180,6 @@ git submodule update --init --recursive
 
 ```text
 OMNI-CLI-<version>-x64-setup.exe
-OMNI-CLI-<version>-x64-core-setup.exe  # 供桌面应用安装器内嵌的 CLI-only 安装器（不嵌 backend）
 bundles\omni-<service>-backend-<version>-win-x64.zip
 omni-offline-backend-<version>-win-x64.zst   # 四服务齐全时按 OFFLINE_BACKEND_VERSION 生成
 omni-offline-toolchain-<version>-win-x64.zst # 可选，build-toolchain-archive.py 产出后自动收录
@@ -202,10 +196,9 @@ changelog/README/skill）。四服务 bundle 齐全时，脚本最后调用
 `--version` 临时覆盖。`-Services` 子集构建不会生成全量离线包（沿用已有最新 zst）；
 `-SkipOfflineBackend` 可显式跳过。
 
-`omni-cli/vendor/omni-backend` 是 backend 源码的固定版本来源；bundle 的
-`backend-manifest.ini` 仍由 backend 构建脚本生成。应用安装器不再复制私有 backend
-到 `resources\python`，而是把 bundle zip 作为离线载荷，用
-`omni backend install <zip>` 安装到用户级 store。
+`omni-cli/vendor/omni-backend` 是 CLI 自己构建 bundle 的源码固定来源；各桌面应用
+各自固定自己的 backend 子模块并构建所需服务，不读取这里的 CLI 制品，也不共用
+CLI store。
 
 ESP 服务 bundle 还会按 backend 的构建脚本收集 OpenOCD、Xtensa GDB 和 esptool
 sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
@@ -215,15 +208,9 @@ sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
 
 - 按用户安装到 `%LOCALAPPDATA%\Programs\OMNI CLI\bin`，无需管理员；
 - 自动把该目录加入用户 PATH，卸载时移除；
-- 安装器内嵌 link / esp / bus / motor 四个 backend bundle：GUI 安装时可在选择页勾选要安装的服务
-  （名称后显示完整版本号，默认全选），
-  并在「Backend 安装位置」页选择共享 store 根目录（默认 `%LOCALAPPDATA%\omni\bundles`；
-  已有 `OMNI_BACKEND_HOME` 时预填该路径）；安装器会把选定路径写入用户级 `OMNI_BACKEND_HOME`，
-  再用一次 `omni backend install <zip...>` 把选中的 backend 安装到该 store。
-  CLI 与 OMNI Link / Bus / Motor 共用这个 store；
-- 静默安装 `/S` 默认只安装 CLI（供桌面应用安装器嵌入，保持原有行为）；需要静默安装全部
-  backend 时用 `/S /WITH_BACKENDS`。不选 backend 或只装 CLI 时，仍可随时用
-  `omni backend install <zip|zst>`（或离线 zst）安装到 `OMNI_BACKEND_HOME` / 默认 store；
+- 安装器只安装 CLI 本体，不内嵌、不安装任何 backend，也不写 `OMNI_BACKEND_HOME`；
+  这是给用户单独安装的独立工具。装好后用 `omni backend install <zip|zst>` 安装自己的
+  backend（也支持离线 zst）；
 - 离线全量包 `omni-offline-backend-*.zst` 与 `omni backend install` 继续保留；
   toolchain 归档独立可选，不并入 CLI 安装包；
 - 在开始菜单创建「OMNI CLI Shell」：打开即是一个已配置好 `omni` 的终端（类似 ESP-IDF
@@ -233,8 +220,8 @@ sidecar；本机没有通过 `IDF_TOOLS_PATH` 暴露 ESP-IDF 工具时，用
 - 卸载 CLI 不删除共享 backend store（可先 `omni backend remove` 或用 CLI 命令管理版本）；
 - `makensis` 找不到时自动使用 electron-builder 缓存，也可用 `-NsisPath` 指定。
 
-GUI（OMNI Link / OMNI Bus）不再内置 CLI，由本仓库的安装包或
-`scripts/cli-install/install.ps1` 单独安装。
+桌面应用（OMNI Link / Bus / Motor）不再随安装器附带 CLI，也不会替 CLI 登记后端；
+需要 CLI 时由用户用本仓库的安装包或 `scripts/cli-install/install.ps1` 单独安装。
 
 ## 快速开始
 
@@ -360,7 +347,8 @@ omni backend resolve link --protocol 2 --json
 bundle store 位于 Windows `%LOCALAPPDATA%\omni\bundles`（可用 `OMNI_BACKEND_HOME` 覆盖），
 布局为 `<store>/<service>/<version>/`。CLI 启动 backend 时的优先级：
 显式 `OMNI_BACKEND_EXE`/`OMNI_BACKEND_DIR` → 非 frozen 源码态的 `server.py` →
-store 中最高版本 bundle → 旧回退（CLI 同目录 exe、已安装 GUI 的私有 exe）。
+CLI store 中最高版本 bundle；找不到就提示 `omni backend install <zip>`。
+CLI 不查找桌面应用自带的后端，桌面应用也不读取 CLI store。
 同版本不同哈希不会被静默覆盖；删除/升级前先检查运行中的服务。
 
 link 后端会把用户设备库、Pack、FLM 写到可写用户数据目录，而不是共享 bundle 版本目录：
@@ -1307,15 +1295,11 @@ python scripts\build-exe.ps1      # 构建单文件 exe（内含源码编码检�
 | `OMNI_ESPTOOL` | esptool 可执行文件覆盖 |
 | `IDF_TOOLS_PATH` | ESP-IDF 工具目录（含 `tools/`、`python_env/`），用于自动发现 Xtensa GCC/esptool |
 
-`server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）→ 已安装 GUI 的内置后端（含注册表反查）。
+`server.py` 定位优先级：`OMNI_BACKEND_SERVER` → `OMNI_BACKEND_DIR` → 用户级 `cli.config.json`（`cli-package.ps1` / `save_backend_dir` 写入）→ 仓库布局探测（含 submodule 布局）。不再查找已安装 GUI 的后端目录。
 
-实际启动可执行文件时，若处于打包态或源码布局找不到 `server.py`，会先使用
-`OMNI_BACKEND_HOME`/默认 store 中 `resolve` 出的最高版本 bundle，再回退到旧 GUI/同目录 exe。
-`omni backend resolve` 的 `--json` 字段是应用集成的稳定接口。
-
-已安装 GUI 的查找不依赖盘符：未设 `OMNI_*_HOME` 时，CLI 还会从注册表 `Uninstall` 键的
-`InstallLocation` / `DisplayIcon` / `UninstallString` 反推安装根目录，因此装到
-`D:\Program Files\OMNI Bus` 这类非默认路径也能自动复用其内置后端。
+打包态 CLI 只使用 CLI store 中 `resolve` 出的最高版本 bundle（可按 `--protocol` /
+`--min-version` 过滤）；找不到时明确报错，不回退到应用随包后端或旧 GUI 目录。
+`omni backend resolve` 的 `--json` 字段是稳定的机器可读接口。
 
 ## 运行时文件
 

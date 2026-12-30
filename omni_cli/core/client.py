@@ -306,9 +306,9 @@ def pid_alive(pid: int) -> bool:
 def _backend_command(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
     """构造启动后端的命令：
 
-    - 打包态：优先使用 CLI store 中最高版本的已安装 bundle。
+    - 打包态：只使用 CLI store 中最高版本的已安装 bundle。
     - 源码态：用当前解释器运行该服务的 ``server.py``，保证改动即时生效。
-    - 迁移回退：CLI 同目录或旧 GUI 安装里的 backend exe。
+    - 不查找旧 GUI 安装目录或 CLI 同目录的后端副本。
     与 Electron 主进程约定一致：传 ``--port 0``（自动分配），读 stdout 首行
     ``{"port": N}`` 即就绪。
     """
@@ -330,60 +330,24 @@ def _backend_command(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
         return [explicit, "--port", "0"]
 
     server_py = settings.backend_server_py(svc.name)
-    exes = _candidate_backend_exes(svc.name)
 
     # 源码态优先 server.py，避免误用 dist/ 里的旧 exe
     if not getattr(sys, "frozen", False) and os.path.exists(server_py):
         return [sys.executable, server_py, "--port", "0"]
 
-    # CLI 自己安装的 bundle 优先于旧 GUI 的私有副本；GUI 只配回退。
+    # 打包态只使用 CLI 自己通过 `backend install` 管理的 bundle。
     managed = backend_bundles.resolve_bundle(svc.name)
     if managed is not None:
         return [managed.executable, "--port", "0"]
 
-    for exe in exes:
-        if os.path.exists(exe):
-            return [exe, "--port", "0"]
-
-    # 源码态下 server.py 不存在但打包产物在（常见于只装了 GUI 的机器）
-    from . import autoinstall  # 局部导入避免循环依赖
-
-    home_var = autoinstall.home_env_var(svc.name)
-    gui_name = BACKEND_LABELS.get(svc.name, svc.name)
     raise ApiError(
         0,
-        f"未找到 {svc.name} 后端可执行文件（server.py: {server_py}）\n"
+        f"未找到 {svc.name} 后端（server.py: {server_py}）\n"
         f"  请执行 `omni backend install <bundle>` 安装到 {backend_bundles.bundle_home()}；\n"
-        f"  已安装的 {gui_name} 会被自动复用；装在其他盘符或便携目录时，"
-        f"设置 {home_var} 指向安装根目录（其下应有 resources\\python）。\n"
-        + autoinstall.describe_search(svc.name)
-        + "\n  也可以先手动启动后端，再用 --backend-port 指定端口。",
+        "  CLI 不会使用桌面应用自带的后端。\n"
+        "  也可以先手动启动后端，再用 --backend-port 指定端口。",
         kind="error",
     )
-
-
-def _candidate_backend_exes(service_name: str = settings.DEFAULT_SERVICE) -> list[str]:
-    """收集可能的打包后端可执行文件路径：
-
-    1. 安装态：CLI（resources/python/omni.exe）与后端同目录。
-    2. 已安装 GUI：``%LOCALAPPDATA%/Programs/omni-link/resources/python`` 等。
-    3. 构建态：``<omni-backend>/dist/<service>/<exe>/<exe>.exe``（onedir）。
-    """
-    svc = settings.service(service_name)
-    exe_name = svc.exe_name + (".exe" if os.name == "nt" else "")
-    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-    candidates = [os.path.join(exe_dir, exe_name)]
-
-    from . import autoinstall  # 局部导入避免循环依赖
-
-    installed = autoinstall.find_installed_exe(svc.name)
-    if installed:
-        candidates.append(installed)
-
-    backend = settings.backend_dir(svc.name)
-    candidates.append(os.path.join(backend, "dist", svc.backend_subdir, svc.exe_name, exe_name))
-    candidates.append(os.path.join(os.path.dirname(backend), "dist", svc.backend_subdir, svc.exe_name, exe_name))
-    return candidates
 
 
 def _backend_process_env(service_name: str) -> dict[str, str]:
