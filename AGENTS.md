@@ -8,6 +8,7 @@
 - 版本历史：`docs/changelog.md`
 - 后端协议：`docs/backend-protocol.md`
 - 增量重构方法：`.agents/skills/incremental-refactor-coaching/SKILL.md`
+- Git 流程：`.agents/skills/git-workflow/SKILL.md`（`main` 只接受 PR；新工作从最新 `main` 创建 feature 分支，`dev` 已废弃）
 
 ## CLI 呈现规范
 
