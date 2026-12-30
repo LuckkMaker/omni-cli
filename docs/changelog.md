@@ -12,6 +12,8 @@
   CLI store 中的匹配 bundle；删除对旧 GUI 后端目录和 CLI 同目录 exe 的回退。
 - **构建入口简化**：`build.ps1` 不再要求 backend 制品清单，也不再产出给应用嵌用的
   core setup；`make-installer.ps1` 删除 `-BackendManifest` / `-NoBackends`。
+  默认每次 `build.ps1` 都从固定子模块重建四个 backend bundle 并刷新制品清单，
+  可用 `-SkipBackends` 跳过；`build-artifacts.ps1` 新增 `-BundlesOnly`。
 
 ## 0.74.0（2026-12-29）
 

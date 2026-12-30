@@ -32,6 +32,10 @@
 .PARAMETER SkipCli
     不重建 CLI 安装器，使用 OutputDir 中已有安装器。
 
+.PARAMETER BundlesOnly
+    只重建 backend bundles、offline-backend 与制品清单，不构建 CLI exe/安装器；
+    供 build.ps1 在构建完 CLI 后刷新后端制品。没有 CLI 安装器时清单省略 cliInstaller。
+
 .PARAMETER SkipBundles
     不重建 backend bundles，沿用 OutputDir/bundles 中已有制品。
 
@@ -58,6 +62,7 @@ param(
     [string[]]$Services = @("link", "bus", "esp", "motor"),
     [string]$Python = "",
     [switch]$SkipCli,
+    [switch]$BundlesOnly,
     [switch]$SkipBundles,
     [ValidateSet("none", "patch", "minor", "major")]
     [string]$BumpVersion = "none",
@@ -140,7 +145,7 @@ function Get-LatestOfflineBackendArchive {
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "scripts\build-exe.ps1"))) {
     throw "找不到 scripts\build-exe.ps1"
 }
-if (-not $SkipCli -and (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "scripts\make-installer.ps1")))) {
+if (-not $SkipCli -and -not $BundlesOnly -and (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "scripts\make-installer.ps1")))) {
     throw "找不到 scripts\make-installer.ps1"
 }
 
@@ -157,7 +162,7 @@ New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 New-Item -ItemType Directory -Path $BundleOutDir -Force | Out-Null
 $py = Find-Python
 
-if (-not $SkipCli) {
+if (-not $SkipCli -and -not $BundlesOnly) {
     Write-Host "--- 构建 OMNI CLI exe ---" -ForegroundColor Yellow
     & (Join-Path $RepoRoot "scripts\build-exe.ps1") -Python $py -OutputDir $OutputDir
     if ($LASTEXITCODE -ne 0) { throw "OMNI CLI exe 构建失败" }
@@ -257,7 +262,7 @@ if ($SkipBundles) {
     }
 }
 
-if (-not $SkipCli) {
+if (-not $SkipCli -and -not $BundlesOnly) {
     # CLI 安装器只装 CLI；backend bundle 作为独立 zip 发布，由用户用
     # `omni backend install <zip>` 安装。
     $installerArgs = @{
@@ -270,19 +275,22 @@ if (-not $SkipCli) {
     & (Join-Path $RepoRoot "scripts\make-installer.ps1") @installerArgs
     if ($LASTEXITCODE -ne 0) { throw "OMNI CLI 安装器构建失败" }
 }
-if (-not (Test-Path -LiteralPath $cliSetupPath)) {
+$cliSetupExists = Test-Path -LiteralPath $cliSetupPath
+if (-not $BundlesOnly -and -not $cliSetupExists) {
     throw "缺少 CLI 安装器：$cliSetupPath；先构建或去掉 -SkipCli"
 }
 
 $result = [ordered]@{
     schema = 1
     cliVersion = $cliVersion
-    cliInstaller = [ordered]@{
+}
+if ($cliSetupExists) {
+    $result.cliInstaller = [ordered]@{
         file = $cliSetupName
         sha256 = Get-Sha256 $cliSetupPath
     }
-    bundles = @($bundleResults)
 }
+$result.bundles = @($bundleResults)
 # Optional offline build-toolchain archive (produced separately by
 # scripts/build-toolchain-archive.py). Include the newest one if present.
 $toolchainZips = @(Get-ChildItem -LiteralPath $OutputDir -Filter 'omni-offline-toolchain-*-win-x64.zst' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
@@ -331,7 +339,9 @@ if ($null -ne $latestOffline) {
 [System.IO.File]::WriteAllText($manifestPath, (($result | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
 
 $checksumLines = @()
-$checksumLines += "$(Get-Sha256 $cliSetupPath)  $cliSetupName"
+if ($cliSetupExists) {
+    $checksumLines += "$(Get-Sha256 $cliSetupPath)  $cliSetupName"
+}
 foreach ($entry in $bundleResults) {
     $checksumLines += "$((Get-Sha256 (Join-Path $BundleOutDir $entry.file)))  bundles/$($entry.file)"
 }

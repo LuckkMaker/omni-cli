@@ -4,12 +4,13 @@
 
 .DESCRIPTION
     默认一次构建全部产物：单文件 omni.exe、wheel + portable zip（发布包）、
-    Windows 安装包（Setup.exe）。
+    Windows 安装包（Setup.exe），并从 vendor/omni-backend 重建四个 backend bundle。
 
     实际工作委托给子脚本，避免重复逻辑：
       scripts/build-exe.ps1        PyInstaller 单文件 exe
       scripts/cli-release.ps1      exe + wheel + zip + SHA256（可签名）
       scripts/make-installer.ps1   NSIS 安装包（可签名）
+      scripts/build-artifacts.ps1  backend bundles、offline-backend 与制品清单
 
 .PARAMETER Exe
     只构建单文件 exe，不生成发布包与安装包。
@@ -19,6 +20,9 @@
 
 .PARAMETER NoInstaller
     跳过 Windows 安装包（NSIS Setup.exe）。
+
+.PARAMETER SkipBackends
+    不重建 backend bundle / offline-backend（默认每次构建都会重建）。
 
 .PARAMETER Plan
     只打印将执行的命令，不实际构建（CI/自检用）。
@@ -63,6 +67,7 @@ param(
     [switch]$Exe,
     [switch]$NoRelease,
     [switch]$NoInstaller,
+    [switch]$SkipBackends,
     [switch]$Plan,
     [switch]$Clean,
     [switch]$SkipBuild,
@@ -88,6 +93,7 @@ $ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ExeScript      = Join-Path $ScriptDir "scripts\build-exe.ps1"
 $ReleaseScript  = Join-Path $ScriptDir "scripts\cli-release.ps1"
 $InstallerScript = Join-Path $ScriptDir "scripts\make-installer.ps1"
+$ArtifactScript = Join-Path $ScriptDir "scripts\build-artifacts.ps1"
 $InitFile       = Join-Path $ScriptDir "omni_cli\__init__.py"
 
 $buildRelease   = -not ($Exe -or $NoRelease)
@@ -202,6 +208,11 @@ if ($Plan) {
         $installerArgs["Plan"] = $true
         Write-Host "[plan] $(Format-Command $InstallerScript $installerArgs)" -ForegroundColor Yellow
     }
+    if (-not $SkipBackends) {
+        $bundleArgs = @{ BundlesOnly = $true }
+        if ($OutputDir) { $bundleArgs["OutputDir"] = $OutputDir }
+        Write-Host "[plan] $(Format-Command $ArtifactScript $bundleArgs)" -ForegroundColor Yellow
+    }
     exit 0
 }
 
@@ -237,15 +248,13 @@ if ($buildInstaller) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-# Keep the app-facing artifact manifest in sync with the CLI setup just built.
-# Applications verify omni-artifacts.json's cliInstaller.sha256, so a rebuild
-# through this legacy entrypoint must refresh it automatically.
-$artifactScript = Join-Path $ScriptDir "scripts\build-artifacts.ps1"
-if ((Test-Path -LiteralPath $artifactManifest) -and (Test-Path -LiteralPath $artifactScript)) {
-    Write-Host "--- 刷新 omni-artifacts.json / SHA256SUMS.txt ---" -ForegroundColor Yellow
-    $refreshArgs = @{ SkipCli = $true; SkipBundles = $true }
-    if ($OutputDir) { $refreshArgs["OutputDir"] = $OutputDir }
-    & $artifactScript @refreshArgs
+if (-not $SkipBackends) {
+    # Every build rebuilds backend bundles from the pinned vendor/omni-backend
+    # submodule, then refreshes omni-artifacts.json / SHA256SUMS.txt.
+    $bundleArgs = @{ BundlesOnly = $true }
+    if ($OutputDir) { $bundleArgs["OutputDir"] = $OutputDir }
+    Write-Host "--- 重建 backend bundles 与制品清单 ---" -ForegroundColor Yellow
+    & $ArtifactScript @bundleArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

@@ -146,21 +146,23 @@ OMNI Link / Bus / Motor 各自带 `vendor/omni-backend` 子模块，只构建自
 ## 构建与发布
 
 ```powershell
-.\build.ps1                      # 默认一次出三种：exe + wheel/portable zip + Setup.exe
-.\build.ps1 -Exe                 # 只构建 dist\omni.exe（PyInstaller 单文件）
-.\build.ps1 -NoRelease           # 跳过发布包，只出 exe + Setup.exe
-.\build.ps1 -NoInstaller         # 跳过安装包（未装 NSIS 时）
+.\build.ps1                      # 默认：exe + wheel/portable zip + Setup.exe + 四个 backend bundle
+.\build.ps1 -Exe                 # 只构建 dist\omni.exe（仍刷新 backend bundle）
+.\build.ps1 -NoRelease           # 跳过发布包，只出 exe + Setup.exe + backend bundle
+.\build.ps1 -NoInstaller         # 跳过安装包（未装 NSIS 时），仍出 exe 与 backend bundle
+.\build.ps1 -SkipBackends        # 不重建 backend bundle，只构建 CLI（快速迭代用）
 .\build.ps1 -BumpVersion minor   # 先升 CLI 版本再构建（只改 omni_cli/__init__.py）
 .\build.ps1 -Plan                # 只打印将执行的命令，不构建
 ```
 
 `build.ps1` 只是编排，实际工作在 `scripts/build-exe.ps1`（exe）、
-`scripts/cli-release.ps1`（发布包）与 `scripts/make-installer.ps1`（NSIS 安装包）。
+`scripts/cli-release.ps1`（发布包）、`scripts/make-installer.ps1`（NSIS 安装包）
+与 `scripts/build-artifacts.ps1 -BundlesOnly`（backend bundle / offline-backend / 制品清单）。
 
-`build.ps1` 的安装器步骤只打包 CLI 本体，不再要求或嵌入 backend bundle。
-backend bundle 由 `scripts\build-artifacts.ps1` 从本仓库固定的
-`vendor/omni-backend` 子模块构建，作为独立 zip 发布，供用户用
-`omni backend install <zip>` 安装。
+`build.ps1` 的安装器步骤只打包 CLI 本体，不再要求或嵌入 backend bundle；但每次构建
+（除非显式 `-SkipBackends`）都会从本仓库固定的 `vendor/omni-backend` 子模块重建
+四个 backend bundle，作为独立 zip 发布并刷新 `omni-artifacts.json` / `SHA256SUMS.txt`。
+用户用 `omni backend install <zip>` 安装。
 
 版本号唯一来源是 `omni_cli/__init__.py`；构建默认不改版本。`-BumpVersion patch|minor|major`
 会在构建前显式递增该文件；`README.md` 当前版本段、`docs/changelog.md` 的发布说明与
