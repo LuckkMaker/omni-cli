@@ -3,8 +3,15 @@
 > `omni` CLI 的完整版本历史（从 0.1.0 起），从 README 迁出。
 > 安装、命令参考与测试见 [README](../README.md)。
 
-## 未发布
+## 0.74.1（2026-12-30）
 
+- **`omni backend install` 同版本重构建自动刷新**：同版本但内容不同时，若本次 bundle 的
+  `built_at` 晚于已安装版本（同版本重新构建、依赖/工具链变化），直接用新构建替换并提示；
+  更旧或无法比较的构建仍需 `--force`。修复安装新离线包时被
+  “已安装但内容不同”阻断的问题。
+- **`omni backend install` 显示安装目录**：进度行输出实际目标
+  `<store>/<service>/<version>`，最终摘要列出安装目录与可执行文件路径（`--json`
+  的 `bundlePath` / `executable` / `store` 不变）。
 - **安装器只装 CLI**：NSIS 安装器不再内嵌/选择/安装 backend bundle，也不再写
   `OMNI_BACKEND_HOME`；backend zip 仍由 `build-artifacts.ps1` 从固定的
   `vendor/omni-backend` 构建并单独发布，用户用 `omni backend install <zip>` 安装。

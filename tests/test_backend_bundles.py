@@ -34,6 +34,7 @@ def _make_bundle(
     protocol: int = 2,
     content: bytes = b"fake-backend",
     artifact: str | None = None,
+    built_at: str = "2026-12-28T00:00:00+00:00",
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     name = artifact or _artifact(service)
@@ -48,7 +49,7 @@ def _make_bundle(
         "commit=test-commit\r\n"
         f"artifact={name}\r\n"
         f"sha256={digest}\r\n"
-        "built_at=2026-12-28T00:00:00+00:00\r\n",
+        f"built_at={built_at}\r\n",
         encoding="utf-8",
     )
     return root
@@ -105,6 +106,47 @@ class BackendBundleStoreTest(unittest.TestCase):
                 self.assertNotEqual(repaired.sha256, first.sha256)
                 self.assertEqual(
                     Path(repaired.executable).read_bytes(), b"second"
+                )
+
+    def test_same_version_newer_build_refreshes_without_force(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            with mock.patch.dict(os.environ, self._env(home)):
+                first = backend_bundles.install_bundle(
+                    _make_bundle(
+                        root / "a", version="1.0.0", content=b"first",
+                        built_at="2026-12-28T00:00:00+00:00",
+                    )
+                )
+                rebuilt = _make_bundle(
+                    root / "b", version="1.0.0", content=b"second",
+                    built_at="2026-12-29T00:00:00+00:00",
+                )
+                refreshed = backend_bundles.install_bundle(rebuilt)
+                self.assertEqual(refreshed.path, first.path)
+                self.assertNotEqual(refreshed.sha256, first.sha256)
+                self.assertEqual(Path(refreshed.executable).read_bytes(), b"second")
+
+    def test_same_version_older_build_still_requires_force(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            with mock.patch.dict(os.environ, self._env(home)):
+                newer = backend_bundles.install_bundle(
+                    _make_bundle(
+                        root / "a", version="1.0.0", content=b"newer",
+                        built_at="2026-12-29T00:00:00+00:00",
+                    )
+                )
+                older = _make_bundle(
+                    root / "b", version="1.0.0", content=b"older",
+                    built_at="2026-12-28T00:00:00+00:00",
+                )
+                with self.assertRaisesRegex(backend_bundles.BundleError, "内容不同"):
+                    backend_bundles.install_bundle(older)
+                self.assertEqual(
+                    backend_bundles.resolve_bundle("link").sha256, newer.sha256
                 )
 
     def test_resolve_highest_and_filter_protocol_and_min_version(self):
@@ -236,6 +278,69 @@ class BackendBundleStoreTest(unittest.TestCase):
                 self.assertEqual(payload["store"], str(home.resolve()))
                 self.assertTrue((home / "link" / "1.0.2").is_dir())
                 self.assertTrue((home / "bus" / "0.7.2").is_dir())
+
+    def test_cli_install_prints_target_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            source = _make_bundle(root / "source", version="1.0.1", protocol=2)
+            target = str(home.resolve() / "link" / "1.0.1")
+            with mock.patch.dict(os.environ, self._env(home)):
+                rc, out = _run_cli(["backend", "install", str(source)])
+                self.assertEqual(rc, 0)
+                self.assertIn(f"到 {target}…", out)
+                self.assertIn(f"安装目录: {target}", out)
+                self.assertIn("可执行文件:", out)
+
+    def test_offline_bundle_set_refreshes_newer_same_version_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "store"
+            with mock.patch.dict(os.environ, self._env(home)):
+                backend_bundles.install_bundle(
+                    _make_bundle(
+                        root / "old", service="bus", version="0.7.1",
+                        protocol=1, content=b"bus-old",
+                        built_at="2026-12-29T00:00:00+00:00",
+                    )
+                )
+                set_root = root / "offline"
+                zips = set_root / "bundles"
+                zips.mkdir(parents=True)
+                entries = []
+                for service, version, protocol, content in (
+                    ("link", "1.1.0", 2, b"link-new"),
+                    ("bus", "0.7.1", 1, b"bus-new"),
+                ):
+                    src = _make_bundle(
+                        root / f"src-{service}", service=service, version=version,
+                        protocol=protocol, content=content,
+                        built_at="2026-12-30T00:00:00+00:00",
+                    )
+                    archive = zips / f"omni-{service}-backend-{version}-win-x64.zip"
+                    with zipfile.ZipFile(archive, "w") as zf:
+                        for item in src.iterdir():
+                            zf.write(
+                                item,
+                                f"omni-{service}-backend-{version}/{item.name}",
+                            )
+                    entries.append({
+                        "service": service,
+                        "version": version,
+                        "file": f"bundles/{archive.name}",
+                        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                    })
+                (set_root / "offline-backend-manifest.json").write_text(
+                    json.dumps({
+                        "schema": 1,
+                        "kind": "backend-bundle-set",
+                        "bundles": entries,
+                    }),
+                    encoding="utf-8",
+                )
+                installed = backend_bundles.install_bundle_set(set_root)
+                self.assertEqual([b.service for b in installed], ["link", "bus"])
+                self.assertEqual(Path(installed[1].executable).read_bytes(), b"bus-new")
 
     def test_link_runtime_data_is_not_copied_into_store_but_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:

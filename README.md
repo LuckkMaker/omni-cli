@@ -4,7 +4,7 @@
 
 > 本仓库是独立项目：OMNI Link / OMNI Bus **不再内置** CLI，`omni` 由本仓库单独
 > 安装（portable zip / wheel / 安装脚本 / NSIS 安装器）。调试/烧录命令仍通过 HTTP 调用后端；
-> backend 作为独立 bundle，由 NSIS 安装器组件页或 `omni backend install` 安装和管理。
+> backend 作为独立 bundle，由 `omni backend install` 安装和管理（安装器只安装 CLI）。
 
 ## 定位
 
@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.74.0**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版重做安装器的 backend 选择页，完整显示各组件版本号并调整文字行距；选中的 backend 合并为一次 `omni backend install` 调用批量安装，安装器改用 zlib 压缩。`omni backend install` 也支持一次传入多个 bundle 路径，zip 安装改为直接解压到 store 内 staging，去掉重复复制。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.74.1**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版安装器只装 CLI，CLI 只使用自己管理的 backend store；`omni backend install` 支持一次传入多个 bundle 路径，同版本较新构建会自动刷新，并在进度与结果中显示安装目录。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
@@ -327,7 +327,7 @@ OMNI 平台的服务表登记四个独立后端服务，各自是独立进程、
 | `stop [link\|bus\|esp\|motor]` | 停止后端：先走 HTTP 优雅关停；若后端僵死（事件循环被探针操作阻塞）则按端口定位进程树强杀，并等进程真正退出 |
 | `status [link\|bus\|esp\|motor]` | 查询运行状态（退出码 0=运行中，1=未运行；不带服务名时同时输出其余服务的汇总） |
 | `list` | 横向列出所有服务的运行状态（`--json` 给出 `services` 数组） |
-| `install PATH [PATH ...] [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store；可一次传多个 bundle 路径（`--json` 返回 `bundles`）；同版本同哈希幂等，不同哈希需 `--force` |
+| `install PATH [PATH ...] [--force]` | 校验目录或 zip 内的 `backend-manifest.ini` 与 SHA-256，安装到 CLI 管理的用户级 store，并显示目标目录；可一次传多个 bundle 路径（`--json` 返回 `bundles`）；同版本同哈希幂等，同版本较新构建（`built_at` 更新）自动刷新，更旧或无法比较的构建需 `--force` |
 | `installed [SERVICE] [--verify]` | 列出已安装 bundle（`--json` 含 `bundles` / `issues` / `store`）；`--verify` 重新校验可执行文件哈希 |
 | `resolve [SERVICE] [--protocol N] [--min-version V]` | 选出最高兼容版本；`--json` 返回 `service`、`version`、`protocol`、`executable`、`bundlePath` 等，供应用消费 |
 | `uninstall SERVICE VERSION` | 移除指定版本；该服务有运行中的后端时拒绝，需先 `backend stop` |
@@ -351,7 +351,7 @@ bundle store 位于 Windows `%LOCALAPPDATA%\omni\bundles`（可用 `OMNI_BACKEND
 显式 `OMNI_BACKEND_EXE`/`OMNI_BACKEND_DIR` → 非 frozen 源码态的 `server.py` →
 CLI store 中最高版本 bundle；找不到就提示 `omni backend install <zip>`。
 CLI 不查找桌面应用自带的后端，桌面应用也不读取 CLI store。
-同版本不同哈希不会被静默覆盖；删除/升级前先检查运行中的服务。
+同版本较旧或无法比较的构建不会被静默覆盖（需 `--force`）；删除/升级前先检查运行中的服务。
 
 link 后端会把用户设备库、Pack、FLM 写到可写用户数据目录，而不是共享 bundle 版本目录：
 启动时 CLI/GUI 设置 `OMNI_DATA_DIR`（显式值优先；默认 `<link 状态目录>\data`，

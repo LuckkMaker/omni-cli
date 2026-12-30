@@ -58,7 +58,7 @@ def add_parser(sub):
     )
     sp.add_argument(
         "--force", action="store_true", default=False,
-        help="同版本内容不同或已安装目录损坏时强制替换",
+        help="同版本较旧构建、内容不同或已安装目录损坏时强制替换",
     )
     sp.set_defaults(func=_install_bundle)
 
@@ -350,7 +350,9 @@ def _is_bundle_set_source(source: str) -> bool:
 
 def _installed_bundles_human(bundles) -> str:
     return "\n".join(
-        f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n  {b.executable}"
+        f"已安装 backend bundle: {b.service}@{b.version} protocol={b.protocol}\n"
+        f"  安装目录: {b.path}\n"
+        f"  可执行文件: {b.executable}"
         for b in bundles
     )
 
@@ -381,7 +383,9 @@ def _install_bundle(args):
                 args,
                 {"bundle": bundle.to_dict(), "store": backend_bundles.bundle_home()},
                 f"已安装 backend bundle: {bundle.service}@{bundle.version} "
-                f"protocol={bundle.protocol}\n  {bundle.executable}",
+                f"protocol={bundle.protocol}\n"
+                f"  安装目录: {bundle.path}\n"
+                f"  可执行文件: {bundle.executable}",
             )
             return 0
         bundles = []

@@ -25,6 +25,7 @@ import tempfile
 import uuid
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Optional
 
@@ -114,6 +115,29 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _built_at_value(value: str) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_newer_build(incoming: BackendBundle, existing: BackendBundle) -> bool:
+    """同版本重构建：依赖/工具链变化会让构建时间更新，允许用较新构建刷新安装。"""
+
+    incoming_at = _built_at_value(incoming.built_at)
+    existing_at = _built_at_value(existing.built_at)
+    if incoming_at is None or existing_at is None:
+        return False
+    return incoming_at > existing_at
 
 
 def _manifest_file(path: Path) -> Path:
@@ -352,7 +376,7 @@ def _replace_bundle(staging: Path, destination: Path) -> None:
 
 
 def _existing_bundle_or_error(
-    incoming: BackendBundle, destination: Path, *, force: bool
+    incoming: BackendBundle, destination: Path, *, force: bool, tell=None
 ) -> Optional[BackendBundle]:
     """返回可幂等复用的已有安装；需要替换时返回 None，冲突时抛 BundleError。"""
 
@@ -364,10 +388,18 @@ def _existing_bundle_or_error(
         existing = None
     if existing is not None and existing.sha256 == incoming.sha256:
         return existing
+    if existing is not None and not force and _is_newer_build(incoming, existing):
+        if tell is not None:
+            tell(
+                f"用较新的同版本构建刷新 {incoming.service}@{incoming.version}"
+                f"（{existing.built_at} → {incoming.built_at}）…"
+            )
+        return None
     if existing is not None and not force:
         raise BundleError(
             f"{incoming.service}@{incoming.version} 已安装但内容不同"
             f"（已安装 {existing.sha256}，本次 {incoming.sha256}）；"
+            f"已安装目录 {destination}；"
             "请提升 backend version，或加 --force 替换"
         )
     if existing is None and not force:
@@ -399,14 +431,14 @@ def _install_directory_bundle(
     destination = store / incoming.service / incoming.version
     if Path(incoming.path) == destination and destination.is_dir():
         return incoming
-    existing = _existing_bundle_or_error(incoming, destination, force=force)
+    existing = _existing_bundle_or_error(incoming, destination, force=force, tell=tell)
     if existing is not None:
         return existing
 
     staging: Optional[Path] = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        tell(f"复制 {incoming.service}@{incoming.version} 到 CLI store…")
+        tell(f"复制 {incoming.service}@{incoming.version} 到 {destination}…")
         staging = destination.parent / f".{incoming.version}.install-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         # 根目录的运行时用户数据不随 bundle 复制（避免旧数据进入新版本并污染共享 store）。
         shutil.copytree(root, staging, symlinks=False, ignore=_bundle_ignore(root))
@@ -449,11 +481,11 @@ def _install_zip_bundle(
         _drop_runtime_entries(root)
         incoming = _bundle_from_dir(root, verify=True)
         destination = store / incoming.service / incoming.version
-        existing = _existing_bundle_or_error(incoming, destination, force=force)
+        existing = _existing_bundle_or_error(incoming, destination, force=force, tell=tell)
         if existing is not None:
             return existing
         destination.parent.mkdir(parents=True, exist_ok=True)
-        tell(f"安装 {incoming.service}@{incoming.version} 到 CLI store…")
+        tell(f"安装 {incoming.service}@{incoming.version} 到 {destination}…")
         if destination.exists():
             _replace_bundle(root, destination)
         else:

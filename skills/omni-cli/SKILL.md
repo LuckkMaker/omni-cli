@@ -1,6 +1,6 @@
 ---
 name: "omni-cli"
-description: "用 omni CLI（omni-cli 0.74.0+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例）、ESP32-S3 USB Serial/JTAG 烧录，以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。也支持用 omni backend install/installed/resolve/uninstall 管理独立后端 bundle。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
+description: "用 omni CLI（omni-cli 0.74.1+）在真实硬件上联调：经本地 HTTP 后端连接探针、烧录/校验/对比/擦除 Flash、抓取 SEGGER RTT 日志、执行 pyOCD Commander 命令、采集 Monitor 变量波形、查看 RTOS 任务/状态/栈剩余，以及基于 ELF 的源码级调试（断点、寄存器、内存、外设、调用栈）。同时覆盖串口调试（收发/游标续读/清空缓冲/后端录制/定时发送）、网络调试（TCP 服务器与客户端、UDP、ICMP ping、TFTP 传文件）和 USB 调试（USBPcap 抓包、描述符解析/校验/生成、CDC/HID/WinUSB 请求、USB DFU 下载/上传、HID 批量读/CDC 压测、离线 pcap 与真机内置回归用例）、ESP32-S3 USB Serial/JTAG 烧录，以及本地工程命令（build/boards/modules/toolchain；配置与导出经 build 的 CMake target）。也支持用 omni backend install/installed/resolve/uninstall 管理独立后端 bundle。适用于实机冒烟测试、串口/网络协议对读、RTT 日志断言、USB 枚举/描述符/请求排查、RTOS 任务与栈排查、运行中目标的寄存器级排查，以及 flash→verify→RTT→断言 的可脚本化 CI 循环。"
 ---
 
 # OMNI CLI 实机联调
@@ -23,7 +23,7 @@ description: "用 omni CLI（omni-cli 0.74.0+）在真实硬件上联调：经�
 
 | 项 | 本机实测值 |
 |----|-----------|
-| CLI | `omni 0.74.0`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
+| CLI | `omni 0.74.1`（Python 包名 `omni_cli`，独立仓库 `D:\workspace\embedded\omni-cli`） |
 | 安装位置 | wheel：`powershell -File scripts\cli-package.ps1`（在 omni-cli 仓）；源码态用 `python -m omni_cli`（`PYTHONPATH` 指向 omni-cli 仓） |
 | 后端 | 独立仓库 `D:\workspace\embedded\omni-backend`，服务表四个身份：`link`（ARM 探针/烧录/RTT/调试，protocol 2 / v1.0.0）、`bus`（串口/网络/USB）、`esp`（ESP USB Serial/JTAG 烧录）、`motor`（命令域暂占位） |
 | 后端版本基线 | link `0.8.0` / bus `0.6.0`（另登记 esp/motor `0.1.0`）；低于基线只提示、不阻断（命令按缺失字段降级） |
@@ -74,12 +74,14 @@ python -m omni_cli usb capture transfers --follow
 | 后端（`omni-backend/bus/**`） | 重跑 `.\scripts\dev-bus.ps1`（约 2 秒，会中断当前抓包） |
 
 - 只有发版、验证 frozen 产物、或给 OMNI Bus GUI 用时，才需要 `build.ps1` / `bus/build.py`。
-- 安装版 `omni.exe` 启动时优先用 CLI store 中最高版本的 backend bundle；没有 bundle 时
-  仍回退复用安装目录/已安装 GUI 的后端。`python -m omni_cli` 源码态优先用源码
-  `server.py`，不会误用 dist 旧 exe。两者共用 `%LOCALAPPDATA%\omni-bus\backend.json`，
-  **谁先启动谁被复用**——GUI 先开仍可能先启动其随包后端。
+- 安装版 `omni.exe` 只用 CLI store 中最高版本的 backend bundle；没有 bundle 时提示
+  `omni backend install`，不再回退安装目录或已安装 GUI 的后端。`python -m omni_cli`
+  源码态优先用源码 `server.py`，不会误用 dist 旧 exe。两者共用
+  `%LOCALAPPDATA%\omni-bus\backend.json`，**谁先启动谁被复用**——GUI 先开仍可能先启动其随包后端。
 - 只有 CLI 时先执行 `omni backend install D:\path\omni-bus-backend-bundle.zip`
-  （或包含 `backend-manifest.ini` 的目录；一次可传多个 zip/目录路径）；
+  （或包含 `backend-manifest.ini` 的目录；一次可传多个 zip/目录路径）；安装时进度与结果
+  会打印目标目录 `<store>/<service>/<version>`；同版本同哈希幂等，同版本较新构建
+  （`built_at` 更新）自动刷新，更旧或无法比较的构建需 `--force`。
   `omni backend installed` 可检查 store，
   `omni backend resolve bus --json` 返回 executable/version/protocol。`OMNI_BACKEND_HOME`
   可把 store 重定向到便携位置；`OMNI_BACKEND_HOME` 默认是用户级数据目录，不是后端状态目录。
