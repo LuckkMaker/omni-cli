@@ -94,7 +94,7 @@ def add_parser(sub):
 
     s = ps.add_parser("program", parents=[common_parser()], help="烧录固件")
     _uid_arg(s)
-    s.add_argument("file", help="固件文件路径（hex/bin/elf）")
+    s.add_argument("file", help="固件文件路径（ARM: hex/bin/elf；ESP: bin/elf，或 Flash 偏移编址的 hex）")
     s.add_argument("--no-verify", action="store_true", help="烧录后不校验")
     s.add_argument("--no-reset", action="store_true", help="烧录后不复位运行")
     s.add_argument("--base-address", help="基地址（十六进制或十进制）")
@@ -116,7 +116,7 @@ def add_parser(sub):
 
     s = ps.add_parser("verify", parents=[common_parser()], help="校验 Flash 与固件文件")
     _uid_arg(s)
-    s.add_argument("file", help="固件文件路径")
+    s.add_argument("file", help="固件文件路径（ARM: hex/bin/elf；ESP: bin/elf，或 Flash 偏移编址的 hex）")
     s.add_argument("--base-address", help="基地址")
     _esp_flash_options(s, offset=True)
     s.set_defaults(func=run_unified_command(_verify, services=("link", "esp")), timeout=120)
