@@ -44,10 +44,21 @@ OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\OMNI CLI"
 InstallDirRegKey HKCU "${REG_APP}" "InstallDir"
 RequestExecutionLevel user
+; 安装器/卸载器的版本资源：任务管理器、文件属性里显示产品名而不是脚本文件名。
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=1033 "ProductName" "OMNI CLI"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "FileDescription" "OMNI CLI 安装程序"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) 2026 LuckkMaker"
+VIAddVersionKey /LANG=1033 "CompanyName" "LuckkMaker"
 ; backend bundle 本身已经是 deflate 压缩数据，LZMA 收益很小但安装时解压更慢；
 ; 改用 zlib 让安装阶段解压明显更快（安装器体积约增加 5%）。
 SetCompressor /SOLID zlib
 BrandingText "OMNI CLI ${VERSION}"
+; 应用包用 NSIS 内置 File 直接写入安装目录，本身没有临时解压再复制；
+; 状态行只显示下面的阶段提示，不再展开 NSIS 的细节列表。
+ShowInstDetails nevershow
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
@@ -67,6 +78,12 @@ BrandingText "OMNI CLI ${VERSION}"
 Section "OMNI CLI" SecMain
   SectionIn RO
 
+  ${IfNot} ${Silent}
+    SetDetailsPrint textonly
+    DetailPrint "正在复制 OMNI CLI 程序文件…"
+    SetDetailsPrint none
+  ${EndIf}
+
   SetOutPath "${CLI_BIN}"
   File "${BUILD_DIR}\omni.exe"
 
@@ -78,20 +95,44 @@ Section "OMNI CLI" SecMain
 
   ; 开始菜单里的「OMNI CLI Shell」：打开已配置好 omni 的终端（类似 ESP-IDF Command Prompt）。
   ; 打开后显示 CLI 路径与 backend 状态，提示 `omni --help` 查看帮助。
+  ${IfNot} ${Silent}
+    SetDetailsPrint textonly
+    DetailPrint "正在创建开始菜单快捷方式…"
+    SetDetailsPrint none
+  ${EndIf}
   CreateDirectory "$SMPROGRAMS\OMNI CLI"
   CreateShortCut "$SMPROGRAMS\OMNI CLI\OMNI CLI Shell.lnk" "${POWERSHELL}" \
     '-NoLogo -NoExit -ExecutionPolicy Bypass -File "$INSTDIR\omni-shell.ps1"' \
     "${CLI_BIN}\omni.exe" 0 SW_SHOWNORMAL "" "OMNI CLI 命令行终端"
 
+  ${IfNot} ${Silent}
+    SetDetailsPrint textonly
+    DetailPrint "正在写入卸载程序…"
+    SetDetailsPrint none
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   ; 用户 PATH：交给随包 PowerShell 助手做幂等增删（避免 NSIS 字符串处理的长脚本）
+  ${IfNot} ${Silent}
+    SetDetailsPrint textonly
+    DetailPrint "正在配置用户 PATH…"
+    SetDetailsPrint none
+  ${EndIf}
   nsExec::ExecToStack '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${HELPER}" add "${CLI_BIN}"'
   Pop $0
   ${If} $0 != "0"
     DetailPrint "警告：写入用户 PATH 失败（$0），可手动把 ${CLI_BIN} 加入 PATH。"
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "警告：写入用户 PATH 失败（$0）。$\r$\n可手动把 ${CLI_BIN} 加入 PATH。"
+    ${EndIf}
   ${Else}
     SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${EndIf}
+
+  ${IfNot} ${Silent}
+    SetDetailsPrint textonly
+    DetailPrint "正在写入卸载信息…"
+    SetDetailsPrint none
   ${EndIf}
 
   WriteRegStr HKCU "${REG_APP}" "InstallDir" "$INSTDIR"

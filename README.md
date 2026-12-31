@@ -32,7 +32,7 @@ omni (本包)
 
 ## 版本记录
 
-当前版本 **0.74.1**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版安装器只装 CLI，CLI 只使用自己管理的 backend store；`omni backend install` 支持一次传入多个 bundle 路径，同版本较新构建会自动刷新，并在进度与结果中显示安装目录。完整历史见 [docs/changelog.md](docs/changelog.md)。
+当前版本 **0.74.3**（支持 link protocol 2；ESP 设备统一通过 `probe` / `flash` / `debug` 路由到独立 `esp` 后端）。本版安装器只装 CLI，CLI 只使用自己管理的 backend store；`omni backend install` 支持一次传入多个 bundle 路径，同版本较新构建会自动刷新，并在进度与结果中显示安装目录。完整历史见 [docs/changelog.md](docs/changelog.md)。
 
 ## 安装
 
