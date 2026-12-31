@@ -41,12 +41,17 @@ def add_parser(sub):
                     help="后端服务（默认 link）")
     sp.set_defaults(func=_stop)
 
-    sp = bsub.add_parser("status", parents=[common_parser(include_service=False)], help="查询后端运行状态")
+    sp = bsub.add_parser(
+        "status", parents=[common_parser(include_service=False)],
+        help="查询后端运行状态（退出码按指定的 SERVICE；省略时按 link，同时列出所有服务）")
     sp.add_argument("service", nargs="?", default=None, choices=SERVICE_CHOICES, metavar="SERVICE",
-                    help="后端服务（默认 link；不给时同时输出另一服务的汇总）")
+                    help="后端服务；省略时列出所有服务且退出码只看 link。"
+                         "脚本要判断某个服务可用：`omni backend status esp --quiet`")
     sp.set_defaults(func=_status)
 
-    sp = bsub.add_parser("list", parents=[common_parser(include_service=False)], help="列出所有服务的运行状态")
+    sp = bsub.add_parser(
+        "list", parents=[common_parser(include_service=False)],
+        help="列出所有服务的运行状态（任一服务运行则退出码 0；脚本读 --json 的 services[]）")
     sp.set_defaults(func=_list)
 
     sp = bsub.add_parser(

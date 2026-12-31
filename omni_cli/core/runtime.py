@@ -203,20 +203,52 @@ def run_unified_command(handler, services=("link", "esp")):
         clients = {}
         try:
             if getattr(args, "managed", False):
-                svc = explicit or _guess_managed_service(args, services)
-                c, cleanup, hung = _resolve(args, svc)
-                if c is None:
-                    if hung:
-                        ports = ", ".join(str(p) for p in hung)
+                probe_list = (
+                    getattr(args, "command", None) == "probe"
+                    and leaf_subcommand(args) == "list"
+                    and "esp" in services
+                )
+                if not explicit and probe_list:
+                    # 探针/通道列表要同时发现 ARM 探针（link）与 ESP 通道（esp）；
+                    # 只拉 link 会把“ESP 没显示”误报成板子不存在。
+                    failed = []
+                    for svc in services:
+                        try:
+                            c, cleanup, hung = _resolve(args, svc)
+                        except Exception as exc:  # noqa: BLE001
+                            failed.append(f"{svc}: {exc}")
+                            continue
+                        if c is None:
+                            if hung:
+                                ports = ", ".join(str(p) for p in hung)
+                                failed.append(
+                                    f"{svc}: 端口 {ports} 有监听但 HTTP 无响应")
+                            continue
+                        clients[svc] = c
+                        if cleanup:
+                            cleanups.append(cleanup)
+                    if not clients:
+                        detail = ("\n  " + "\n  ".join(failed)) if failed else ""
                         return ctx_error(
-                            f"后端（服务={svc}）在端口 {ports} 上有监听但 HTTP 无响应"
-                            "（进程可能已僵死，或正被挂起的硬件操作阻塞）。")
-                    return ctx_error(
-                        f"未找到正在运行的后端（服务={svc}）。请先执行 `omni backend start {svc}`，"
-                        "或加 --managed 由本命令临时拉起。")
-                clients[svc] = c
-                if cleanup:
-                    cleanups.append(cleanup)
+                            "未能启动任何后端服务（--managed）。请检查 link / esp 后端安装："
+                            + detail)
+                    for item in failed:
+                        print(f"警告: --managed 未能启动 {item}", file=sys.stderr)
+                else:
+                    svc = explicit or _guess_managed_service(args, services)
+                    c, cleanup, hung = _resolve(args, svc)
+                    if c is None:
+                        if hung:
+                            ports = ", ".join(str(p) for p in hung)
+                            return ctx_error(
+                                f"后端（服务={svc}）在端口 {ports} 上有监听但 HTTP 无响应"
+                                "（进程可能已僵死，或正被挂起的硬件操作阻塞）。")
+                        return ctx_error(
+                            f"未找到正在运行的后端（服务={svc}）。请先执行 `omni backend start {svc}`，"
+                            "或加 --managed 由本命令临时拉起。")
+                    clients[svc] = c
+                    if cleanup:
+                        cleanups.append(cleanup)
             else:
                 targets = [explicit] if explicit else list(services)
                 hung_details = []

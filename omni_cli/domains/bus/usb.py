@@ -31,6 +31,7 @@ from ...core.formatting import (
 )
 from ...core.options import common_parser
 from ...core.runtime import finish, run_command
+from ...core import cursors
 from ...core.stream import hexdump, run_cursor_stream
 from .serial import _parse_hex
 
@@ -1626,6 +1627,11 @@ def _cdc_stress(c: ApiClient, args):
     )
     if not data.get("success", True):
         return _failure(data, "CDC 回环压测失败")
+    # 压测已经把回显消费掉；推进 CLI 游标，避免后续 read --wait 重放压测数据。
+    next_seq = int(data.get("next_seq") or 0)
+    if next_seq:
+        for key in (f"cdc:{args.id}", f"serial:{args.id}"):
+            cursors.save_cursor(key, next_seq, "bus")
     text = (
         f"CDC 回环: {data.get('iterations')} 次 × {data.get('size')} 字节，"
         f"耗时 {data.get('durationMs')} ms\n"
